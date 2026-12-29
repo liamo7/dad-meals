@@ -1,6 +1,6 @@
 # Dad's meals
 
-A phone-friendly weekly meal planner for losing weight steadily: quick breakfasts you can skip, lunches that only need a toaster or microwave, bigger teas with no onion, and a Morrisons shopping list worked out in whole packs.
+A phone-friendly weekly meal planner for losing weight steadily: quick breakfasts you can skip, lunches that only need a toaster or microwave, bigger teas with no onion, no added sugar, carbs and sugar shown on every meal, and a Morrisons shopping list worked out in whole packs.
 
 It is a static page with no accounts and no backend. Everything you enter stays in your own browser; use Progress > Export to back it up.
 

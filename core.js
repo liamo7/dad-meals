@@ -1,8 +1,8 @@
 /* Planner maths. No DOM in here so tests/check.mjs can run it in Node. */
 (function (root) {
   const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-  const NUTS = ['kcal', 'p', 'c', 'f', 'fib'];
-  const zero = () => ({ kcal: 0, p: 0, c: 0, f: 0, fib: 0 });
+  const NUTS = ['kcal', 'p', 'c', 'sug', 'f', 'fib'];
+  const zero = () => ({ kcal: 0, p: 0, c: 0, sug: 0, f: 0, fib: 0 });
   const add = (a, b) => { for (const n of NUTS) a[n] += b[n]; return a; };
 
   /** db: {ings:{key:ing}, meals:{id:meal}} — ing nutrition is per 100g, meal.ing is [key, grams for whole recipe] */
@@ -72,11 +72,12 @@
       return { items, cost: items.reduce((s, i) => s + i.cost, 0), used: items.reduce((s, i) => s + costOf(i.k, i.need), 0) };
     }
     /** Move everything except teas (and their sauces) so the food for skipped-breakfast days lands on the days breakfast is skipped.
-        from/to are lists of day numbers with no breakfast. Picks the order that keeps each day closest to lo-hi and to the protein goal. */
-    function arrange(days, from, to, lo, hi, protein = 0) {
+        from/to are lists of day numbers with no breakfast. starter is a week with both kinds of day
+        ({days, skip}), used when this week has none of the kind that is needed. Picks the order that keeps each day closest to lo-hi and to the protein goal. */
+    function arrange(days, from, to, lo, hi, protein = 0, starter = null) {
       if (from.length === to.length && from.every(i => to.includes(i))) return days;
       const sauce = e => meal(e.m)?.type === 'sauce';
-      const rest = days.map((d, i) => ({ i, b: d.b, l: d.l, s: (d.s || []).filter(e => !sauce(e)) })), keep = days.map(d => ({ d: d.d, s: (d.s || []).filter(sauce) }));
+      const N = days.length, rest = [...days, ...(starter?.days || [])].map((d, i) => ({ i, b: d.b, l: d.l, s: JSON.parse(JSON.stringify((d.s || []).filter(e => !sauce(e)))) })), keep = days.map(d => ({ d: d.d, s: (d.s || []).filter(sauce) }));
       const rk = rest.map(day), kk = keep.map(day), out = Array(days.length), all = days.map((_, i) => i);
       const place = (slots, pool, spare, strip) => {
         const src = pool.length ? pool : spare, have = slots.map((_, n) => src[n % src.length]); let best = null;
@@ -88,8 +89,9 @@
         go(0, have, 0, []);
         slots.forEach((i, n) => { const r = JSON.parse(JSON.stringify(rest[best.order[n]])); out[i] = { b: strip && !pool.length ? null : r.b, l: r.l, d: keep[i].d, s: [...r.s, ...keep[i].s] }; });
       };
+      const spare = yes => starter ? all.filter(i => starter.skip.includes(i) === yes).map(i => i + N) : all.filter(i => from.includes(i) !== yes);
       const skip = all.filter(i => from.includes(i)), eat = all.filter(i => !from.includes(i));
-      place(all.filter(i => to.includes(i)), skip, eat, true); place(all.filter(i => !to.includes(i)), eat, skip, false);
+      place(all.filter(i => to.includes(i)), skip, spare(true), !starter); place(all.filter(i => !to.includes(i)), eat, spare(false), false);
       return out;
     }
     return { arrange, ing, meal, grams, nutOf, costOf, entry, slots, day, week, shopping };

@@ -10,7 +10,7 @@ const g = n => n >= 1000 ? r1(n / 1000) + 'kg' : (n < 10 ? r1(n) : r0(n)) + 'g';
 const http = u => /^https:\/\//.test(u || '') ? u : '';
 const LABEL = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Tea', snack: 'Snack', sauce: 'Sauce' };
 const PLURAL = { breakfast: 'Breakfasts', lunch: 'Lunches', dinner: 'Teas', snack: 'Snacks', sauce: 'Sauces' };
-const NLAB = { kcal: 'Calories', p: 'Protein', c: 'Carbs', f: 'Fat', fib: 'Fibre' };
+const NLAB = { kcal: 'Calories', p: 'Protein', c: 'Carbs', sug: 'Sugar', f: 'Fat', fib: 'Fibre' };
 const skips = d => S.skip.includes(d), trains = d => S.train.includes(d), dayText = d => [skips(d) && 'No breakfast', trains(d) && 'Exercise day'].filter(Boolean).join(', ');
 const dots = d => `<span class="dots">${skips(d) ? '<i class="skip"></i>' : ''}${trains(d) ? '<i class="train"></i>' : ''}</span>`;
 const WHEN = { lun: 'With lunch', pm: 'In the afternoon', eve: 'After tea' };
@@ -21,13 +21,14 @@ const SRC = { off: 'Pack label via Open Food Facts', cofid: 'UK food tables', mi
 
 /* ---------- saved state ---------- */
 const KEY = 'dadmeals.v1', PLAN_SKIP = [5, 6]; // starter weeks are written with no breakfast on Saturday and Sunday
-const starter = id => { const p = DATA.plans.find(p => p.id === id) || DATA.plans[0]; return { base: p.id, name: p.name, days: P ? P.arrange(clone(p.days), PLAN_SKIP, S.skip, S.target.lo, S.target.hi, S.target.p) : clone(p.days) }; };
+const move = (days, from, to, base = S.plan?.base) => { const p = DATA.plans.find(p => p.id === base) || DATA.plans[0]; return P.arrange(days, from, to, S.target.lo, S.target.hi, S.target.p, { days: p.days, skip: PLAN_SKIP }); };
+const starter = id => { const p = DATA.plans.find(p => p.id === id) || DATA.plans[0]; return { base: p.id, name: p.name, days: P ? move(clone(p.days), PLAN_SKIP, S.skip, p.id) : clone(p.days) }; };
 let DB, P;
-const fresh = () => ({ v: 1, plan: starter(DATA.plans[0].id), saved: [], meals: {}, ings: {}, edits: {}, pantry: {}, plenty: {}, ticks: {}, target: { lo: 1800, hi: 1900, p: 115, fib: 25 }, skip: [...PLAN_SKIP], train: [], daysSet: false, goal: 0, log: [] });
+const fresh = () => ({ v: 1, rev: DATA.meta.rev, plan: starter(DATA.plans[0].id), saved: [], meals: {}, ings: {}, edits: {}, pantry: {}, plenty: {}, ticks: {}, target: { lo: 1800, hi: 1900, p: 115, fib: 25 }, skip: [], train: [], daysSet: false, goal: 0, log: [] });
 let S = fresh(), canSave = true;
 const adopt = o => {
   if (!o || o.v !== 1 || !Array.isArray(o.plan?.days) || o.plan.days.length !== 7) throw Error('Not a planner backup');
-  S = Object.assign(fresh(), o);
+  S = Object.assign(fresh(), { rev: 1 }, o);
   const num = v => Number(v) || 0, T = S.target;
   S.target = { lo: num(T.lo) || 1800, hi: num(T.hi) || 1900, p: num(T.p), fib: num(T.fib) };
   S.goal = num(S.goal);
@@ -41,6 +42,10 @@ function rebuild() {
   P = Core.make(DB);
 }
 rebuild();
+// First visit, or the recipes have changed since the last one: lay the starter week out again. Weeks you built yourself are left alone.
+if (S.plan.base && (S.rev !== DATA.meta.rev || !S.daysSet && S.skip.length)) { if (!S.daysSet) S.skip = []; S.plan = starter(S.plan.base); S.ticks = {}; }
+else if (!localStorage.getItem(KEY)) S.plan = starter(S.plan.base);
+S.rev = DATA.meta.rev;
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); canSave = true; } catch { canSave = false; } };
 
 const U = { tab: 'week', day: (new Date().getDay() + 6) % 7, view: matchMedia('(min-width:1000px)').matches ? 'all' : 'day', q: '', type: 'all', tag: '', sort: 'name', lib: 'meals', iq: '' };
@@ -71,14 +76,14 @@ function batches() {
   return map;
 }
 const badge = (e, B) => { const b = B.get(e); if (!b) return ''; const first = b.items[0].e === e, n = r1(b.n); return first ? (b.n > e.x ? `<span class="tag">Cook ${n} portions</span>` : '<span class="tag g">Cook 1 portion</span>') : `<span class="tag g">Ready from ${DAY3[b.day]}${b.items.find(it => it.e === e).d - b.day > 2 ? ', freezer' : ''}</span>`; };
-const stats = (n, m) => `<span class="stats num"><span><strong>${r0(n.kcal)}</strong> kcal</span><span><strong>${r0(n.p)}g</strong> protein</span>${m ? `<span>${mins(m)} min</span>` : ''}<span>${gbp(n.cost)}</span></span>`;
+const stats = (n, m) => `<span class="stats num"><span><strong>${r0(n.kcal)}</strong> kcal</span><span><strong>${r0(n.p)}g</strong> protein</span><span><strong>${r0(n.c)}g</strong> carbs</span><span><strong>${r0(n.sug)}g</strong> sugar</span>${m ? `<span>${mins(m)} min</span>` : ''}<span>${gbp(n.cost)}</span></span>`;
 const mealNut = m => P.entry({ m: m.id, x: 1 });
 const have = () => { const h = { ...S.pantry }; for (const k in S.plenty) h[k] = 1e9; return h; };
 
 /* ---------- week ---------- */
 /** Snacks and sauces in the order they are eaten, each with its position in the day's list */
 const snacks = (d, ...when) => when.flatMap(w => d.s.map((e, n) => [e, n]).filter(([e]) => (WHEN[e.w] || e.w === 'sauce' ? e.w : 'eve') === w));
-const askDays = () => S.daysSet ? '' : `<section class="panel ask"><div><b>Any days you skip breakfast?</b><p class="small">Those days get a bigger afternoon snack and something extra with lunch, so you still get enough.</p></div><button class="btn main" data-act="mydays">Set my days</button></section>`;
+const askDays = () => S.daysSet ? '' : `<section class="panel ask"><div><b>Any days you skip breakfast?</b><p class="small">Those days get a bigger afternoon snack and something extra with lunch, so you still get enough. If you take regular medicine, ask your nurse or pharmacist before skipping meals.</p></div><button class="btn main" data-act="mydays">Set my days</button></section>`;
 function week() {
   const seg = `<div class="seg" role="group" aria-label="View"><button data-act="view" data-v="day" aria-pressed="${U.view === 'day'}">Day</button><button data-act="view" data-v="all" aria-pressed="${U.view === 'all'}">Week</button></div>`;
   const B = batches();
@@ -101,7 +106,7 @@ function week() {
     <div class="big num" style="margin-top:8px">${r0(t.kcal)} <span style="font-size:18px;letter-spacing:0">kcal</span></div>
     <div class="meter"><i style="width:${t.kcal / scale * 100}%"></i><u style="left:${T.lo / scale * 100}%;width:${(T.hi - T.lo) / scale * 100}%"></u></div>
     <p class="small">${left > 0 ? `${r0(left)} kcal below your range` : over > 0 ? `${r0(over)} kcal above your range` : 'Within your range'}</p>
-    <div class="four">${nut('p', T.p)}${nut('fib', T.fib)}${nut('c')}${nut('f')}</div></section>
+    <div class="four">${nut('c')}${nut('sug')}${nut('p', T.p)}${nut('fib', T.fib)}</div><p class="small soft" style="margin-top:12px">Sugar is mostly the natural sugar in milk, skyr and tomato. Fat ${r0(t.f)}g.</p></section>
   <section>${slot('b', d.b)}${slot('l', d.l)}${put(snacks(d, 'lun', 'pm'))}${slot('d', d.d)}${put(snacks(d, 'sauce', 'eve'))}
     <div class="row" style="margin-top:14px"><button class="btn" data-act="addsauce" data-d="${i}">Add a sauce</button><button class="btn" data-act="addsnack" data-d="${i}">Still hungry?</button><button class="btn" data-act="copyday" data-d="${i}">Copy this day</button></div></section></div>`;
 }
@@ -109,7 +114,7 @@ function week() {
 /* ---------- meals ---------- */
 const TAGS = { nocook: 'No cooking', micro: 'Toaster or microwave', quick: '15 min or less', share: 'Easy to cook for two diets', fibre: 'High in fibre', evening: 'After tea', filling: 'Filling', batch: 'Batch cook', freezer: 'Freezes', fish: 'Fish', mine: 'My meals' };
 const hasTag = (m, t) => t === 'quick' ? mins(m) <= 15 : t === 'mine' ? !!S.meals[m.id] : m.tags.includes(t);
-const SORT = { name: ['A to Z'], kcal: ['Fewest calories', (a, b) => a.n.kcal - b.n.kcal], p: ['Most protein', (a, b) => b.n.p - a.n.p], fib: ['Most fibre', (a, b) => b.n.fib - a.n.fib], time: ['Quickest', (a, b) => mins(a.m) - mins(b.m)], cost: ['Cheapest', (a, b) => a.n.cost - b.n.cost] };
+const SORT = { name: ['A to Z'], kcal: ['Fewest calories', (a, b) => a.n.kcal - b.n.kcal], p: ['Most protein', (a, b) => b.n.p - a.n.p], c: ['Fewest carbs', (a, b) => a.n.c - b.n.c], sug: ['Least sugar', (a, b) => a.n.sug - b.n.sug], fib: ['Most fibre', (a, b) => b.n.fib - a.n.fib], time: ['Quickest', (a, b) => mins(a.m) - mins(b.m)], cost: ['Cheapest', (a, b) => a.n.cost - b.n.cost] };
 const find = (m, q) => !q || (m.name + ' ' + m.cuisine + ' ' + m.ing.map(([k]) => P.ing(k)?.name).join(' ')).toLowerCase().includes(q.toLowerCase());
 const options = (o, cur) => Object.entries(o).map(([k, v]) => `<option value="${k}" ${k === cur ? 'selected' : ''}>${Array.isArray(v) ? v[0] : v}</option>`).join('');
 function meals() {
@@ -128,7 +133,7 @@ function mealList() {
 function ingList() {
   const use = {}; for (const { e } of entries()) { const gs = P.grams(e); for (const k in gs) use[k] = (use[k] || 0) + P.nutOf(k, gs[k]).kcal; }
   return Object.entries(DB.ings).filter(([, i]) => (i.name + ' ' + i.product).toLowerCase().includes(U.iq.toLowerCase())).sort((a, b) => (use[b[0]] || 0) - (use[a[0]] || 0) || a[1].name.localeCompare(b[1].name))
-    .map(([k, i]) => `<div class="ingrow"><button class="item" data-act="ing" data-k="${esc(k)}"><b>${esc(i.name)}</b><span class="small soft">${esc(i.product)}</span><span class="stats num"><span><strong>${r0(i.kcal)}</strong> kcal</span><span>P ${r1(i.p)}</span><span>C ${r1(i.c)}</span><span>F ${r1(i.f)}</span><span>Fibre ${i.miss?.includes('fib') ? '?' : r1(i.fib)}</span></span><span class="small ${i.src === 'est' ? 'warn' : 'soft'}">${SRC[i.src]}</span></button>${view(i)}</div>`).join('') || '<p class="soft">Nothing matches.</p>';
+    .map(([k, i]) => `<div class="ingrow"><button class="item" data-act="ing" data-k="${esc(k)}"><b>${esc(i.name)}</b><span class="small soft">${esc(i.product)}</span><span class="stats num"><span><strong>${r0(i.kcal)}</strong> kcal</span><span>P ${r1(i.p)}</span><span>C ${r1(i.c)}</span><span>Sugar ${i.sug == null ? '?' : r1(i.sug)}</span><span>F ${r1(i.f)}</span><span>Fibre ${i.miss?.includes('fib') ? '?' : r1(i.fib)}</span></span><span class="small ${i.src === 'est' ? 'warn' : 'soft'}">${SRC[i.src]}</span></button>${view(i)}</div>`).join('') || '<p class="soft">Nothing matches.</p>';
 }
 
 /* ---------- shopping ---------- */
@@ -163,9 +168,9 @@ function progress() {
   const W = P.week(S.plan.days), T = S.target, ks = S.plan.days.map(d => P.day(d)), max = Math.max(T.hi * 1.15, ...ks.map(k => k.kcal)) * 1.08;
   const tile = (k, s) => `<div><b class="num">${r0(W.avg[k])}${k === 'kcal' ? '' : 'g'}</b><span>${NLAB[k]}, ${s}</span></div>`;
   const B = burn(S.log), L = [...S.log].sort((a, b) => b.date.localeCompare(a.date));
-  return `<h1>Progress</h1><section class="mt"><h2>Average day this week</h2><div class="tiles">${tile('kcal', `range ${T.lo}–${T.hi}`)}${tile('p', `goal ${T.p}g`)}${tile('c', 'for energy')}${tile('f', `${r0(W.avg.kcal ? W.avg.f * 900 / W.avg.kcal : 0)}% of calories`)}${tile('fib', `goal ${T.fib}g`)}</div>
-  <div class="bars" role="img" aria-label="Planned calories by day: ${ks.map((k, i) => DAY3[i] + ' ' + r0(k.kcal)).join(', ')}"><div class="band" style="bottom:calc(24px + (100% - 24px) * ${T.lo / max});height:calc((100% - 24px) * ${(T.hi - T.lo) / max})"></div>${ks.map((k, i) => `<div class="c" title="${DAYS[i]}: ${r0(k.kcal)} kcal, ${r0(k.p)}g protein, ${r0(k.c)}g carbs, ${r0(k.f)}g fat, ${r0(k.fib)}g fibre"><span style="height:${k.kcal / max * 100}%"><b class="num">${k.kcal ? r0(k.kcal) : ''}</b></span><small>${DAY3[i]}</small></div>`).join('')}</div><p class="small soft" style="margin-top:8px">Planned calories. The yellow band is your target range.</p>
-  <table style="margin-top:14px"><thead><tr><th>Day</th><th>kcal</th><th>Protein</th><th>Carbs</th><th>Fat</th><th>Fibre</th></tr></thead><tbody>${ks.map((k, i) => `<tr><td>${DAY3[i]}</td>${NUTS.map(n => `<td>${r0(k[n])}</td>`).join('')}</tr>`).join('')}</tbody></table></section>
+  return `<h1>Progress</h1><section class="mt"><h2>Average day this week</h2><div class="tiles">${tile('kcal', `range ${T.lo}–${T.hi}`)}${tile('p', `goal ${T.p}g`)}${tile('c', 'spread over the day')}${tile('sug', 'part of the carbs')}${tile('f', `${r0(W.avg.kcal ? W.avg.f * 900 / W.avg.kcal : 0)}% of calories`)}${tile('fib', `goal ${T.fib}g`)}</div>
+  <div class="bars" role="img" aria-label="Planned calories by day: ${ks.map((k, i) => DAY3[i] + ' ' + r0(k.kcal)).join(', ')}"><div class="band" style="bottom:calc(24px + (100% - 24px) * ${T.lo / max});height:calc((100% - 24px) * ${(T.hi - T.lo) / max})"></div>${ks.map((k, i) => `<div class="c" title="${DAYS[i]}: ${r0(k.kcal)} kcal, ${r0(k.p)}g protein, ${r0(k.c)}g carbs, ${r0(k.sug)}g sugar, ${r0(k.f)}g fat, ${r0(k.fib)}g fibre"><span style="height:${k.kcal / max * 100}%"><b class="num">${k.kcal ? r0(k.kcal) : ''}</b></span><small>${DAY3[i]}</small></div>`).join('')}</div><p class="small soft" style="margin-top:8px">Planned calories. The yellow band is your target range.</p>
+  <table style="margin-top:14px"><thead><tr><th>Day</th><th>kcal</th><th>Prot</th><th>Carb</th><th>Sugar</th><th>Fat</th><th>Fibre</th></tr></thead><tbody>${ks.map((k, i) => `<tr><td>${DAY3[i]}</td>${NUTS.map(n => `<td>${r0(k[n])}</td>`).join('')}</tr>`).join('')}</tbody></table></section>
   <div class="two"><section class="mt"><h2>Weight log</h2><p class="soft small" style="margin:6px 0 12px">Two or three mornings a week is plenty. Weight goes up and down day to day, so look at the trend over a few weeks. About 1lb a week is a good, steady pace.</p>
   <form id="logform" class="stackv"><label class="f">Date<input id="ld" type="date" value="${today()}" max="${today()}" required></label><div class="row" style="flex-wrap:nowrap"><label class="f" style="flex:1">Stone<input id="lst" inputmode="numeric" type="number" step="1" min="5" max="40"></label><label class="f" style="flex:1">Pounds<input id="lw" inputmode="decimal" type="number" step="0.1" min="0" max="13.9"></label></div><label class="f">Calories eaten that day<input id="lk" inputmode="numeric" type="number" min="0" max="9000" placeholder="Leave blank if you are not sure"></label><button type="button" class="btn" data-act="planned">I ate what was planned</button><button class="btn main">Save entry</button></form>
   ${goalLine()}<div id="wchart" style="margin-top:16px"></div>
@@ -201,11 +206,11 @@ $('#sheet').addEventListener('click', e => { if (e.target === $('#sheet')) close
 let X = null; // what the open sheet is working on
 
 const totalsRow = (n, label = 'Total') => `<tfoot><tr><td>${label}</td>${NUTS.map(k => `<td>${r0(n[k])}</td>`).join('')}</tr></tfoot>`;
-const NH = '<th>kcal</th><th>P</th><th>C</th><th>F</th><th>Fibre</th>';
+const NH = '<th>kcal</th><th>Prot</th><th>Carb</th><th>Sug</th><th>Fat</th><th>Fib</th>';
 const stateOf = k => { const s = P.ing(k).state; return s ? `, ${s}` : ''; };
 function breakdown(gs, edit) {
   const t = Core.zero();
-  return `<table><thead><tr><th>Ingredient</th>${NH}</tr></thead><tbody>${Object.entries(gs).map(([k, v]) => { const n = P.nutOf(k, v), i = P.ing(k); Core.add(t, n); return `<tr><td><b>${nameLink(i)}</b><span class="soft">${stateOf(k)}</span><br>${edit ? `<input class="gin" type="number" inputmode="decimal" min="0" max="5000" step="any" id="g-${esc(k)}" data-gram="${esc(k)}" value="${r1(v)}" aria-label="Grams of ${esc(i.name)}"> g` : `<span class="num">${g(v)}</span>`} <span class="soft">${unitText(k, v)}</span></td>${NUTS.map(x => `<td>${x === 'fib' && i.miss?.includes('fib') ? '?' : x === 'kcal' ? r0(n[x]) : r1(n[x])}</td>`).join('')}</tr>`; }).join('')}</tbody>${totalsRow(t)}</table>`;
+  return `<table class="nut"><thead><tr><th>Food</th>${NH}</tr></thead><tbody>${Object.entries(gs).map(([k, v]) => { const n = P.nutOf(k, v), i = P.ing(k); Core.add(t, n); return `<tr><td><b>${nameLink(i)}</b><span class="soft">${stateOf(k)}</span><br>${edit ? `<input class="gin" type="number" inputmode="decimal" min="0" max="5000" step="any" id="g-${esc(k)}" data-gram="${esc(k)}" value="${r1(v)}" aria-label="Grams of ${esc(i.name)}"> g` : `<span class="num">${g(v)}</span>`} <span class="soft">${unitText(k, v)}</span></td>${NUTS.map(x => `<td>${x === 'fib' && i.miss?.includes('fib') ? '?' : x === 'kcal' || n[x] >= 10 ? r0(n[x]) : r1(n[x])}</td>`).join('')}</tr>`; }).join('')}</tbody>${totalsRow(t)}</table>`;
 }
 const onionNote = ks => { const n = ks.map(k => P.ing(k)).filter(i => i?.onion).map(i => i.name.toLowerCase()); return n.length ? `<p class="small soft"><b>Avoiding onion:</b> no onion goes in, but some brands add onion powder. Read the label on the ${esc(n.join(', '))}.</p>` : ''; };
 const method = m => `<div><h3>Method</h3><p class="soft small" style="margin-bottom:8px">${m.prep} min preparation, ${m.cook} min cooking. Makes ${m.serves}.</p><ol>${m.steps.map(s => `<li>${esc(s)}</li>`).join('')}</ol></div>${m.share ? `<div class="panel"><h3>Cooking for two diets</h3><p>${esc(m.share)}</p></div>` : ''}${m.store ? `<div><h3>Storing</h3><p>${esc(m.store)}</p></div>` : ''}${onionNote(m.ing.map(([k]) => k))}`;
@@ -236,7 +241,7 @@ const norm = e => ({ m: e.m, x: e.x, o: Object.keys(e.o || {}).length ? e.o : un
 const setEntry = (d, s, i, e) => { const D = S.plan.days[d]; if (s === 's') { if (i === '' || i == null || i >= D.s.length) D.s.push(e); else D.s[i] = e; } else D[s] = e; };
 
 /* swap: list, then compare */
-const FIT = { fit: ['Best fit for the day'], shop: ['Cheapest for this shop', (a, b) => a.sh - b.sh], kcal: SORT.kcal, p: SORT.p, time: SORT.time, cost: SORT.cost, name: SORT.name };
+const FIT = { fit: ['Best fit for the day'], shop: ['Cheapest for this shop', (a, b) => a.sh - b.sh], kcal: SORT.kcal, c: SORT.c, sug: SORT.sug, p: SORT.p, time: SORT.time, cost: SORT.cost, name: SORT.name };
 function openSwap(d, s, i, w, sort = 'fit') {
   const cur = i === '' || i == null ? (s === 's' ? null : ref(d, s)) : ref(d, s, i);
   X = { kind: 'swap', d, s, i, cur: cur && P.meal(cur.m) ? cur : null, w: w || cur?.w || 'eve', type: cur && P.meal(cur.m) ? P.meal(cur.m).type : w === 'sauce' ? 'sauce' : typeOf(s), sort, q: '', pick: null, also: true };
@@ -245,13 +250,13 @@ function openSwap(d, s, i, w, sort = 'fit') {
 }
 const shopAfter = id => { const days = clone(S.plan.days), put = (o, w) => { const e = { m: id, x: 1, w }; if (o.s === 's') { if (o.i == null) days[o.d].s.push(e); else days[o.d].s[o.i] = e; } else days[o.d][o.s] = e; }; put(X, X.w); if (X.also) for (const o of others()) put(o, o.e.w); return P.shopping(days, have()); };
 const shopText = v => Math.abs(v) < .005 ? 'no change to shop' : `${v > 0 ? '+' : '−'}${gbp(Math.abs(v))} shop`;
-const score = t => { const T = S.target; return Math.max(0, T.lo - t.kcal, t.kcal - T.hi) / 25 + Math.max(0, T.p - t.p) / 4 + Math.max(0, T.fib - t.fib) / 3; };
+const score = t => { const T = S.target; return Math.max(0, T.lo - t.kcal, t.kcal - T.hi) / 25 + Math.max(0, T.p - t.p) / 4 + Math.max(0, T.fib - t.fib) / 3 + Math.max(0, t.c - 195) / 8 + Math.max(0, t.sug - 38) / 3; };
 const withRest = n => { const t = {}; for (const k of NUTS) t[k] = X.rest[k] + n[k]; return t; };
 function swapRows() {
   const c = X.cur && P.entry(X.cur);
   let L = Object.values(DB.meals).filter(m => m.type === X.type && m.id !== X.cur?.m && find(m, X.q)).map(m => { const n = mealNut(m); return { m, n, sc: score(withRest(n)), sh: shopAfter(m.id).cost - X.base.cost }; });
   L.sort(X.sort === 'fit' ? (a, b) => a.sc - b.sc : FIT[X.sort][1] || ((a, b) => a.m.name.localeCompare(b.m.name)));
-  return L.map(({ m, n, sh }) => `<button class="item" data-act="pickswap" data-m="${esc(m.id)}"><b>${esc(m.name)}</b><span class="stats num"><span><strong>${r0(n.kcal)}</strong> kcal${c ? ` (${sgn(n.kcal - c.kcal)})` : ''}</span><span><strong>${r0(n.p)}g</strong> protein${c ? ` (${sgn(n.p - c.p)})` : ''}</span><span>${mins(m)} min</span><span><strong>${shopText(sh)}</strong></span></span></button>`).join('') || '<p class="soft">No meals match.</p>';
+  return L.map(({ m, n, sh }) => `<button class="item" data-act="pickswap" data-m="${esc(m.id)}"><b>${esc(m.name)}</b><span class="stats num"><span><strong>${r0(n.kcal)}</strong> kcal${c ? ` (${sgn(n.kcal - c.kcal)})` : ''}</span><span><strong>${r0(n.p)}g</strong> protein${c ? ` (${sgn(n.p - c.p)})` : ''}</span><span><strong>${r0(n.c)}g</strong> carbs</span><span><strong>${r0(n.sug)}g</strong> sugar</span><span>${mins(m)} min</span><span><strong>${shopText(sh)}</strong></span></span></button>`).join('') || '<p class="soft">No meals match.</p>';
 }
 function swapList() {
   const T = S.target, left = Math.max(0, T.hi - X.rest.kcal), pr = Math.max(0, T.p - X.rest.p), fi = Math.max(0, T.fib - X.rest.fib);
@@ -262,8 +267,8 @@ function swapCompare() {
   const m = P.meal(X.pick), n = mealNut(m), c = X.cur && P.entry(X.cur), cm = X.cur && P.meal(X.cur.m), t = withRest(n), ds = others();
   const R = (l, a, b, f, u = '') => `<tr><td>${l}</td>${c ? `<td>${f(a)}${u}</td>` : ''}<td><b>${f(b)}${u}</b></td>${c ? `<td>${Math.abs(b - a) < .005 ? 'same' : (b > a ? '+' : '−') + f(Math.abs(b - a)) + u}</td>` : ''}</tr>`;
   const was = c && withRest(c), D = (l, k, u) => `<tr><td>${l}</td>${c ? `<td>${r0(was[k])}${u}</td>` : ''}<td><b>${r0(t[k])}${u}</b></td>${c ? `<td>${sgn(t[k] - was[k])}${u}</td>` : ''}</tr>`;
-  sheet(c ? 'Compare before you swap' : m.name, () => `<table><thead><tr><th>Meal</th>${c ? `<th>${esc(cm.name)}</th>` : ''}<th>${esc(m.name)}</th>${c ? '<th>Change</th>' : ''}</tr></thead><tbody>${R('Calories', c?.kcal, n.kcal, r0)}${R('Protein', c?.p, n.p, r0, 'g')}${R('Carbs', c?.c, n.c, r0, 'g')}${R('Fat', c?.f, n.f, r0, 'g')}${R('Fibre', c?.fib, n.fib, r0, 'g')}${R('Time', cm && mins(cm), mins(m), r0, ' min')}${R('Cost', c?.cost, n.cost, gbp)}</tbody></table>
-  <table><thead><tr><th>${DAYS[X.d]} total</th>${c ? '<th>Now</th>' : ''}<th>After</th>${c ? '<th>Change</th>' : ''}</tr></thead><tbody>${D('Calories', 'kcal', '')}${D('Protein', 'p', 'g')}${D('Carbs', 'c', 'g')}${D('Fat', 'f', 'g')}${D('Fibre', 'fib', 'g')}</tbody></table>
+  sheet(c ? 'Compare before you swap' : m.name, () => `<table><thead><tr><th>Meal</th>${c ? `<th>${esc(cm.name)}</th>` : ''}<th>${esc(m.name)}</th>${c ? '<th>Change</th>' : ''}</tr></thead><tbody>${R('Calories', c?.kcal, n.kcal, r0)}${R('Protein', c?.p, n.p, r0, 'g')}${R('Carbs', c?.c, n.c, r0, 'g')}${R('Sugar', c?.sug, n.sug, r0, 'g')}${R('Fat', c?.f, n.f, r0, 'g')}${R('Fibre', c?.fib, n.fib, r0, 'g')}${R('Time', cm && mins(cm), mins(m), r0, ' min')}${R('Cost', c?.cost, n.cost, gbp)}</tbody></table>
+  <table><thead><tr><th>${DAYS[X.d]} total</th>${c ? '<th>Now</th>' : ''}<th>After</th>${c ? '<th>Change</th>' : ''}</tr></thead><tbody>${D('Calories', 'kcal', '')}${D('Protein', 'p', 'g')}${D('Carbs', 'c', 'g')}${D('Sugar', 'sug', 'g')}${D('Fat', 'f', 'g')}${D('Fibre', 'fib', 'g')}</tbody></table>
   <p class="panel num">This week's shop goes from ${gbp(X.base.cost)} to <b>${gbp(shopAfter(X.pick).cost)}</b>.</p>
   ${ds.length ? `<label class="row"><input type="checkbox" id="also" ${X.also ? 'checked' : ''}> <span>Also swap it on ${ds.map(x => DAYS[x.d]).join(', ')}</span></label>` : ''}
   <div class="actions"><button class="btn main" data-act="confirmswap">${c ? 'Swap meal' : 'Add meal'}</button><button class="btn" data-act="backswap">Back</button></div>`, DAYS[X.d]);
@@ -287,10 +292,10 @@ function picker(done) {
 }
 const pickRows = () => Object.entries(DB.ings).filter(([, i]) => (i.name + ' ' + i.product).toLowerCase().includes(X.pq.toLowerCase())).sort((a, b) => a[1].name.localeCompare(b[1].name)).map(([k, i]) => `<button class="item" data-act="picked" data-k="${esc(k)}"><b>${esc(i.name)}</b><span class="stats num"><span>${r0(i.kcal)} kcal</span><span>${r1(i.p)}g protein per 100g</span></span></button>`).join('') || '<p class="soft">Nothing matches. Add it from Meals, Ingredients first.</p>';
 function openIng(k) {
-  const i = k ? P.ing(k) : { name: '', product: '', url: '', pack: '', price: '', kcal: '', p: '', c: '', f: '', fib: '', cat: 'Other', src: 'user' }; X = { kind: 'ing', k };
+  const i = k ? P.ing(k) : { name: '', product: '', url: '', pack: '', price: '', kcal: '', p: '', c: '', sug: '', f: '', fib: '', cat: 'Other', src: 'user' }; X = { kind: 'ing', k };
   const n = (id, l, v, max) => `<label class="f">${l}<input id="${id}" type="number" step="any" min="0" max="${max}" inputmode="decimal" value="${v === '' ? '' : +(+v).toFixed(2)}" required></label>`;
   sheet(k ? i.name : 'New ingredient', () => `<div>${k ? (i.packs?.length ? i.packs : [{ ...i, g: i.pack }]).map(x => `<div class="slot"><div><b>${esc(x.product || i.name)}</b><div class="soft small num">${g(x.g)} usable, ${gbp(x.price)}</div></div>${view({ ...x, name: i.name })}</div>`).join('') : ''}<p class="small ${i.src === 'est' ? 'warn' : 'soft'}">${SRC[i.src]}${i.note ? `: ${esc(i.note)}` : ''}</p>${i.onion ? '<p class="small">Some brands add onion powder to this, so read the label.</p>' : ''}${i.miss?.length ? '<p class="small warn">Fibre was not listed, so it counts as 0.</p>' : ''}</div>
-  <form id="ingform" class="stackv">${!k || S.ings[k] ? `<label class="f">Name<input id="iname" maxlength="60" value="${esc(i.name)}" required></label><label class="f">Morrisons product name<input id="iprod" maxlength="120" value="${esc(i.product)}"></label><label class="f">Product link<input id="iurl" type="url" value="${esc(i.url)}" placeholder="https://"></label><label class="f">Aisle<select id="icat">${CATS.map(c => `<option ${c === i.cat ? 'selected' : ''}>${c}</option>`).join('')}</select></label>` : ''}<h3>Per 100g${i.state ? ', ' + esc(i.state) : ''}</h3><div class="row" style="flex-wrap:nowrap">${n('ikcal', 'Calories', i.kcal, 900)}${n('ip', 'Protein', i.p, 100)}${n('ic', 'Carbs', i.c, 100)}</div><div class="row" style="flex-wrap:nowrap">${n('if', 'Fat', i.f, 100)}${n('ifib', 'Fibre', i.fib, 100)}</div><div class="row" style="flex-wrap:nowrap">${n('ipack', 'Usable pack, g', i.pack, 20000)}${n('iprice', 'Pack price, £', i.price, 500)}</div><button class="btn main">${k ? 'Save as checked' : 'Add ingredient'}</button></form>${k && S.edits[k] ? `<button class="btn" data-act="reseting" data-k="${esc(k)}">Restore original values</button>` : ''}`);
+  <form id="ingform" class="stackv">${!k || S.ings[k] ? `<label class="f">Name<input id="iname" maxlength="60" value="${esc(i.name)}" required></label><label class="f">Morrisons product name<input id="iprod" maxlength="120" value="${esc(i.product)}"></label><label class="f">Product link<input id="iurl" type="url" value="${esc(i.url)}" placeholder="https://"></label><label class="f">Aisle<select id="icat">${CATS.map(c => `<option ${c === i.cat ? 'selected' : ''}>${c}</option>`).join('')}</select></label>` : ''}<h3>Per 100g${i.state ? ', ' + esc(i.state) : ''}</h3><div class="row" style="flex-wrap:nowrap">${n('ikcal', 'Calories', i.kcal, 900)}${n('ip', 'Protein', i.p, 100)}${n('ic', 'Carbs', i.c, 100)}</div><div class="row" style="flex-wrap:nowrap">${n('isug', 'Sugar', i.sug ?? '', 100)}${n('if', 'Fat', i.f, 100)}${n('ifib', 'Fibre', i.fib, 100)}</div><div class="row" style="flex-wrap:nowrap">${n('ipack', 'Usable pack, g', i.pack, 20000)}${n('iprice', 'Pack price, £', i.price, 500)}</div><button class="btn main">${k ? 'Save as checked' : 'Add ingredient'}</button></form>${k && S.edits[k] ? `<button class="btn" data-act="reseting" data-k="${esc(k)}">Restore original values</button>` : ''}`);
 }
 function openBuilder(from) {
   const m = from ? P.meal(from) : null, own = from && S.meals[from];
@@ -302,7 +307,7 @@ function builder() {
     return `<div class="stackv"><label class="f">Name<input id="mname" maxlength="70" value="${esc(m.name)}"></label><div class="row" style="flex-wrap:nowrap"><label class="f">Type<select id="mtype">${options(LABEL, m.type)}</select></label><label class="f">Servings<input id="mserves" type="number" min="1" max="12" value="${m.serves}"></label></div><div class="row" style="flex-wrap:nowrap"><label class="f">Prep, min<input id="mprep" type="number" min="0" max="300" value="${m.prep}"></label><label class="f">Cook, min<input id="mcook" type="number" min="0" max="600" value="${m.cook}"></label></div></div>
     <div class="panel num" id="bt">${perServing(t, cost, m.serves)}</div><div><h3>Ingredients for the whole recipe</h3>${m.ing.length ? breakdown(gs, true) : '<p class="soft">None yet.</p>'}<button class="btn" data-act="pick">Add an ingredient</button></div><label class="f">Method, one step per line<textarea id="msteps" rows="5">${esc(m.steps.join('\n'))}</textarea></label><div class="actions"><button class="btn main" data-act="savemeal">Save meal</button></div>`; });
 }
-const perServing = (t, cost, s) => `Per serving: <b>${r0(t.kcal / s)} kcal</b>, ${r0(t.p / s)}g protein, ${r0(t.c / s)}g carbs, ${r0(t.f / s)}g fat, ${r0(t.fib / s)}g fibre, ${gbp(cost / s)}`;
+const perServing = (t, cost, s) => `Per serving: <b>${r0(t.kcal / s)} kcal</b>, ${r0(t.p / s)}g protein, ${r0(t.c / s)}g carbs, ${r0(t.sug / s)}g sugar, ${r0(t.f / s)}g fat, ${r0(t.fib / s)}g fibre, ${gbp(cost / s)}`;
 function readBuilder() { const v = id => $('#' + id)?.value ?? ''; const num = (id, d, lo) => { const n = parseFloat(v(id)); return n >= lo ? n : d; }; Object.assign(X.m, { name: v('mname').trim(), type: v('mtype'), serves: Math.round(num('mserves', 1, 1)), prep: num('mprep', 0, 0), cook: num('mcook', 0, 0), steps: v('msteps').split('\n').map(s => s.trim()).filter(Boolean) }); }
 
 /* ---------- actions ---------- */
@@ -313,7 +318,7 @@ const A = {
   view: b => { U.view = b.v; render(); }, day: b => { U.day = +b.d; if (b.v) U.view = b.v; render(); },
   lib: b => { U.lib = b.v; render(); }, type: b => { U.type = b.v; render(); },
   recipe: b => openRecipe(b.m), entry: b => openEntry(+b.d, b.s, b.i === '' ? null : +b.i), swap: b => openSwap(+b.d, b.s, b.i === '' || b.i == null ? null : +b.i), addsnack: b => openSwap(+b.d, 's', null, 'eve', 'kcal'), addsauce: b => openSwap(+b.d, 's', null, 'sauce', 'kcal'),
-  mydays() { X = { kind: 'days' }; sheet('Your days', () => `<p>Tick any days you skip breakfast, and any days you row or lift weights. Changing the breakfast days moves breakfasts, lunches and snacks to suit; teas stay where they are.</p><form id="daysform" class="stackv"><table class="days"><thead><tr><th>Day</th><th>No breakfast</th><th>Exercise</th></tr></thead><tbody>${DAYS.map((d, i) => `<tr><td>${d}</td><td><input type="checkbox" id="dskip${i}" aria-label="${d} no breakfast" ${skips(i) ? 'checked' : ''}></td><td><input type="checkbox" id="dtrain${i}" aria-label="${d} exercise" ${trains(i) ? 'checked' : ''}></td></tr>`).join('')}</tbody></table><button class="btn main">Save my days</button></form>`); },
+  mydays() { X = { kind: 'days' }; sheet('Your days', () => `<p>Tick any days you skip breakfast, and any days you row or lift weights. If you take regular medicine, ask your nurse or pharmacist before skipping meals. Changing the breakfast days moves breakfasts, lunches and snacks to suit; teas stay where they are.</p><form id="daysform" class="stackv"><table class="days"><thead><tr><th>Day</th><th>No breakfast</th><th>Exercise</th></tr></thead><tbody>${DAYS.map((d, i) => `<tr><td>${d}</td><td><input type="checkbox" id="dskip${i}" aria-label="${d} no breakfast" ${skips(i) ? 'checked' : ''}></td><td><input type="checkbox" id="dtrain${i}" aria-label="${d} exercise" ${trains(i) ? 'checked' : ''}></td></tr>`).join('')}</tbody></table><button class="btn main">Save my days</button></form>`); },
   planned() { const d = $('#ld').value; if (d) $('#lk').value = r0(P.day(S.plan.days[(new Date(d + 'T12:00:00').getDay() + 6) % 7]).kcal); },
   amt: b => { X.all = !!b.v; sheetFn(); },
   step: b => { X.e.x = Math.max(.5, Math.min(6, X.e.x + +b.v)); sheetFn(); },
@@ -331,7 +336,7 @@ const A = {
   addplan() { const m = P.meal(X.id), s = { breakfast: 'b', lunch: 'l', dinner: 'd' }[m.type] || 's'; X = { kind: 'copy', e: m.type === 'sauce' ? { m: m.id, x: 1, w: 'sauce' } : { m: m.id, x: 1 }, s, asSnack: m.type === 'snack' }; dayPicker(`Add ${m.name}`, s === 's' ? `Add this ${m.type} to:` : `Set as ${LABEL[m.type].toLowerCase()} on:`, 'doadd'); },
   doadd() { if (X.asSnack) X.e.w = $('#pwhen').value; A.docopy(); },
   loadplan: b => { close(); change('Plan loaded', () => { S.plan = starter(b.v); S.ticks = {}; }); go('week'); },
-  loadsaved: b => { const p = S.saved[+b.v]; close(); change('Plan loaded', () => { S.plan = clone(p); S.plan.days = P.arrange(S.plan.days, p.skip || S.skip, S.skip, S.target.lo, S.target.hi, S.target.p); delete S.plan.skip; S.ticks = {}; }); go('week'); },
+  loadsaved: b => { const p = S.saved[+b.v]; close(); change('Plan loaded', () => { S.plan = clone(p); S.plan.days = move(S.plan.days, p.skip || S.skip, S.skip); delete S.plan.skip; S.ticks = {}; }); go('week'); },
   delsaved: b => { close(); change('Saved week deleted', () => S.saved.splice(+b.v, 1)); },
   blank() { close(); change('Blank week ready', () => { S.plan = { base: null, name: 'My week', days: DAYS.map(() => ({ b: null, l: null, d: null, s: [] })) }; S.ticks = {}; }); go('week'); },
   pick() { if (X.kind === 'build') readBuilder(); picker(X.kind); },
@@ -376,24 +381,17 @@ document.addEventListener('submit', e => {
     case 'logform': { const lb = n('lst') ? n('lst') * 14 + n('lw') : 0, kcal = n('lk'), date = v('ld'); if (!lb && !kcal) return toast('Enter a weight, calories, or both'); change('Entry saved', () => { const old = S.log.find(x => x.date === date) || {}; S.log = S.log.filter(x => x.date !== date); S.log.push({ date, lb: lb || old.lb || 0, kcal: kcal || old.kcal || 0 }); }); break; }
     case 'target': { const lo = n('tlo'), hi = n('thi'); if (hi < lo) return toast('The top of the range must be above the bottom'); change('Targets saved', () => S.target = { lo, hi, p: n('tp'), fib: n('tf') }); break; }
     case 'goalform': change('Goal saved', () => S.goal = n('gst') ? n('gst') * 14 + n('glb') : 0); break;
-    case 'daysform': { const pick = p => DAYS.map((_, i) => i).filter(i => $('#' + p + i).checked), skip = pick('dskip'), train = pick('dtrain'); close(); change('Your days are saved', () => { const [days, from] = spread(skip); S.plan.days = P.arrange(days, from, skip, S.target.lo, S.target.hi, S.target.p); S.skip = skip; S.train = train; S.daysSet = true; }); break; }
+    case 'daysform': { const pick = p => DAYS.map((_, i) => i).filter(i => $('#' + p + i).checked), skip = pick('dskip'), train = pick('dtrain'); close(); change('Your days are saved', () => { S.plan.days = move(S.plan.days, S.skip, skip); S.skip = skip; S.train = train; S.daysSet = true; }); break; }
     case 'saveas': { const name = v('pname').trim(); if (!name) return; close(); change(`Saved as ${name}`, () => { S.plan.name = name; S.plan.base = null; const p = { ...clone(S.plan), skip: [...S.skip] }, i = S.saved.findIndex(x => x.name === name); if (i < 0) S.saved.push(p); else S.saved[i] = p; }); break; }
     case 'stockform': { const k = X.k, gr = n('sg'), pl = $('#sp').checked; close(); change('Stock updated', () => { if (gr) S.pantry[k] = gr; else delete S.pantry[k]; if (pl) S.plenty[k] = true; else delete S.plenty[k]; }); break; }
     case 'ingform': {
-      const k = X.k, val = { kcal: n('ikcal'), p: n('ip'), c: n('ic'), f: n('if'), fib: n('ifib'), pack: n('ipack'), price: n('iprice'), src: 'user', miss: [], note: `saved ${nice(today())}` };
+      const k = X.k, val = { kcal: n('ikcal'), p: n('ip'), c: n('ic'), sug: n('isug'), f: n('if'), fib: n('ifib'), pack: n('ipack'), price: n('iprice'), src: 'user', miss: [], note: `saved ${nice(today())}` };
       if (!(val.pack > 0)) return toast('Pack size must be more than 0');
       const own = !k || S.ings[k]; if (own) Object.assign(val, { name: v('iname').trim(), product: v('iprod').trim() || v('iname').trim(), url: http(v('iurl')), cat: v('icat'), keeps: ['Fruit and veg', 'Meat and fish', 'Dairy and eggs', 'Bakery'].includes(v('icat')) ? 'fresh' : 'cupboard' });
       close(); change(k ? 'Ingredient updated everywhere' : 'Ingredient added', () => { if (own) { const id = k || 'i-' + Date.now().toString(36); S.ings[id] = { ...(S.ings[id] || {}), ...val }; } else S.edits[k] = val; }); break;
     }
   }
 });
-
-/* With breakfast on every day or none, the week has lost one kind of day. Take that food from the starter week again and keep the teas. */
-function spread(skip) {
-  const p = DATA.plans.find(p => p.id === S.plan.base), same = skip.length === S.skip.length && skip.every(i => S.skip.includes(i));
-  if (!p || same || S.skip.length % 7) return [S.plan.days, S.skip];
-  return [p.days.map((d, i) => ({ ...clone(d), d: S.plan.days[i].d, s: [...clone(d.s), ...S.plan.days[i].s.filter(e => e.w === 'sauce')] })), PLAN_SKIP];
-}
 
 /* ---------- draw ---------- */
 function render() {

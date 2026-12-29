@@ -52,7 +52,8 @@ label.f{display:grid;gap:4px;font-size:15px;font-weight:600}label.f :is(input,se
 .chips{display:flex;gap:7px;overflow-x:auto;padding-block:4px;scrollbar-width:none}.chips button{flex:none;min-height:40px;border-radius:20px;border:1.5px solid var(--line);background:none;padding:0 15px;font-weight:600}.chips [aria-pressed=true]{background:var(--act);border-color:var(--act);color:var(--onact)}
 /* tables */
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:7px 4px;border-bottom:1px solid var(--line);font-size:15px;vertical-align:top}th:first-child,td:first-child{text-align:left}th{font-weight:600;color:var(--soft)}tfoot td{font-weight:700;border:0}
-.gin{width:84px;min-height:44px;padding:4px 8px;margin-top:3px;display:inline-block}
+.nut :is(th,td){padding-inline:3px;font-size:14px}.nut :is(th,td):first-child{padding-left:0;overflow-wrap:anywhere}.nut :is(th,td):last-child{padding-right:0}.nut :is(td,th):first-child{font-size:15px}
+.gin{width:76px;min-height:44px;padding:4px 8px;margin-top:3px;display:inline-block}
 /* shopping */
 .shoprow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:3px 12px;padding:12px 0;border-bottom:1px solid var(--line);align-items:start}.shoprow.done{opacity:.5}.shoprow .t{font-weight:700;line-height:1.3}.shoprow .pr{text-align:right;font-weight:700}
 .cat{margin-top:26px;padding-bottom:6px;border-bottom:3px solid var(--act)}
