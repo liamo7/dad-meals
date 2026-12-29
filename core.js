@@ -71,8 +71,8 @@
       });
       return { items, cost: items.reduce((s, i) => s + i.cost, 0), used: items.reduce((s, i) => s + costOf(i.k, i.need), 0) };
     }
-    /** Move everything except dinners (and their sauces) so work-day food lands on work days and days with a lunch land on days off.
-        from/to are lists of day numbers that are days off. Picks the order that keeps each day closest to lo-hi and to the protein goal. */
+    /** Move everything except teas (and their sauces) so the food for skipped-breakfast days lands on the days breakfast is skipped.
+        from/to are lists of day numbers with no breakfast. Picks the order that keeps each day closest to lo-hi and to the protein goal. */
     function arrange(days, from, to, lo, hi, protein = 0) {
       if (from.length === to.length && from.every(i => to.includes(i))) return days;
       const sauce = e => meal(e.m)?.type === 'sauce';
@@ -83,13 +83,13 @@
         const go = (n, left, score, order) => {
           if (best && score >= best.score) return;
           if (n === slots.length) { best = { score, order }; return; }
-          left.forEach((r, j) => { const k = rk[r].kcal + kk[slots[n]].kcal, p = rk[r].p + kk[slots[n]].p; go(n + 1, left.filter((_, x) => x !== j), score + Math.max(0, lo - k, k - hi) + Math.max(0, protein - p) / 2 + (r === slots[n] ? 0 : 1e-6), [...order, r]); });
+          left.forEach((r, j) => { const k = rk[r].kcal + kk[slots[n]].kcal, p = rk[r].p + kk[slots[n]].p; go(n + 1, left.filter((_, x) => x !== j), score + Math.max(0, lo - k, k - hi) + Math.max(0, protein - p) / 10 + (r === slots[n] ? 0 : 1e-6), [...order, r]); });
         };
         go(0, have, 0, []);
-        slots.forEach((i, n) => { const r = JSON.parse(JSON.stringify(rest[best.order[n]])); out[i] = { b: r.b, l: strip && !pool.length ? null : r.l, d: keep[i].d, s: [...r.s, ...keep[i].s] }; });
+        slots.forEach((i, n) => { const r = JSON.parse(JSON.stringify(rest[best.order[n]])); out[i] = { b: strip && !pool.length ? null : r.b, l: r.l, d: keep[i].d, s: [...r.s, ...keep[i].s] }; });
       };
-      const off = all.filter(i => from.includes(i)), work = all.filter(i => !from.includes(i));
-      place(all.filter(i => to.includes(i)), off, work, false); place(all.filter(i => !to.includes(i)), work, off, true);
+      const skip = all.filter(i => from.includes(i)), eat = all.filter(i => !from.includes(i));
+      place(all.filter(i => to.includes(i)), skip, eat, true); place(all.filter(i => !to.includes(i)), eat, skip, false);
       return out;
     }
     return { arrange, ing, meal, grams, nutOf, costOf, entry, slots, day, week, shopping };
