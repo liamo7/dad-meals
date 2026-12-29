@@ -71,7 +71,28 @@
       });
       return { items, cost: items.reduce((s, i) => s + i.cost, 0), used: items.reduce((s, i) => s + costOf(i.k, i.need), 0) };
     }
-    return { ing, meal, grams, nutOf, costOf, entry, slots, day, week, shopping };
+    /** Move everything except dinners (and their sauces) so work-day food lands on work days and days with a lunch land on days off.
+        from/to are lists of day numbers that are days off. Picks the order that keeps each day closest to lo-hi and to the protein goal. */
+    function arrange(days, from, to, lo, hi, protein = 0) {
+      if (from.length === to.length && from.every(i => to.includes(i))) return days;
+      const sauce = e => meal(e.m)?.type === 'sauce';
+      const rest = days.map((d, i) => ({ i, b: d.b, l: d.l, s: (d.s || []).filter(e => !sauce(e)) })), keep = days.map(d => ({ d: d.d, s: (d.s || []).filter(sauce) }));
+      const rk = rest.map(day), kk = keep.map(day), out = Array(days.length), all = days.map((_, i) => i);
+      const place = (slots, pool, spare, strip) => {
+        const src = pool.length ? pool : spare, have = slots.map((_, n) => src[n % src.length]); let best = null;
+        const go = (n, left, score, order) => {
+          if (best && score >= best.score) return;
+          if (n === slots.length) { best = { score, order }; return; }
+          left.forEach((r, j) => { const k = rk[r].kcal + kk[slots[n]].kcal, p = rk[r].p + kk[slots[n]].p; go(n + 1, left.filter((_, x) => x !== j), score + Math.max(0, lo - k, k - hi) + Math.max(0, protein - p) / 2 + (r === slots[n] ? 0 : 1e-6), [...order, r]); });
+        };
+        go(0, have, 0, []);
+        slots.forEach((i, n) => { const r = JSON.parse(JSON.stringify(rest[best.order[n]])); out[i] = { b: r.b, l: strip && !pool.length ? null : r.l, d: keep[i].d, s: [...r.s, ...keep[i].s] }; });
+      };
+      const off = all.filter(i => from.includes(i)), work = all.filter(i => !from.includes(i));
+      place(all.filter(i => to.includes(i)), off, work, false); place(all.filter(i => !to.includes(i)), work, off, true);
+      return out;
+    }
+    return { arrange, ing, meal, grams, nutOf, costOf, entry, slots, day, week, shopping };
   }
 
   /** Estimate daily burn from weigh-ins: average intake minus the energy in the weight trend (3,500 kcal per lb).

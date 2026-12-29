@@ -1,6 +1,6 @@
 # Weekly meal planner
 
-A phone-friendly weekly meal planner: recipe library, nutrition totals, meal swaps and a Morrisons shopping list worked out in whole packs.
+A phone-friendly weekly meal planner for losing weight steadily: no-cook breakfasts, food to take to work, lunches on days off, filling dinners, lighter sauces, and a Morrisons shopping list worked out in whole packs.
 
 It is a static page with no accounts and no backend. Everything you enter stays in your own browser; use Progress > Export to back it up.
 

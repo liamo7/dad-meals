@@ -8,36 +8,32 @@ const r0 = n => Math.round(n), r1 = n => (Math.round(n * 10) / 10).toString(), g
 const sgn = (n, f = r0) => (n > 0 ? '+' : n < 0 ? '−' : '') + f(Math.abs(n));
 const g = n => n >= 1000 ? r1(n / 1000) + 'kg' : (n < 10 ? r1(n) : r0(n)) + 'g';
 const http = u => /^https:\/\//.test(u || '') ? u : '';
-const LABEL = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Evening meal', snack: 'Snack' };
+const LABEL = { breakfast: 'Breakfast', lunch: 'Lunch', dinner: 'Evening meal', snack: 'Snack', sauce: 'Sauce' };
+const PLURAL = { breakfast: 'Breakfasts', lunch: 'Lunches', dinner: 'Evening meals', snack: 'Snacks', sauce: 'Sauces' };
 const NLAB = { kcal: 'Calories', p: 'Protein', c: 'Carbs', f: 'Fat', fib: 'Fibre' };
-const KIND = { rest: 'Rest', run: 'Run', lift: 'Weights' };
-const train = d => S.train[d] || {}, trainText = d => { const t = train(d); return !S.train.some(x => x?.k) ? '' : !t.k || t.k === 'rest' ? 'Rest day' : KIND[t.k] + (t.t ? ' ' + t.t : ''); };
-const WHEN = { pre: 'before training', pm: 'afternoon', eve: 'after dinner' };
-const slotTime = (d, slot, e) => {
-  const t = train(d), on = t.k === 'run' || t.k === 'lift', h = on && t.t ? parseInt(t.t) : null, what = t.k === 'lift' ? 'weights' : 'your run';
-  if (slot === 'b') return h === null || h > 12 ? '' : h < 9 ? `after ${what}` : `before ${what}`;
-  if (slot === 'l') return '';
-  if (slot === 'd') return h !== null && h >= 15 ? `after ${what}` : '';
-  return e.w === 'pm' && h !== null && h >= 14 ? `before ${what}` : WHEN[e.w] || '';
-};
+const isOff = d => S.off.includes(d), cardio = d => S.cardio.includes(d), dayText = d => (isOff(d) ? 'Day off' : 'Work day') + (cardio(d) ? ', cardio' : '');
+const dots = d => `<span class="dots">${isOff(d) ? '<i class="off"></i>' : ''}${cardio(d) ? '<i class="cardio"></i>' : ''}</span>`;
+const WHEN = { pm: 'At work, or in the afternoon', home: 'When you get home', eve: 'After dinner' };
+const slotTime = (d, slot, e) => slot !== 's' || e.w === 'sauce' ? '' : isOff(d) && e.w !== 'eve' ? 'in the afternoon' : { pm: 'for work', home: 'when you get home' }[e.w] || 'after dinner';
+const stlb = n => { const x = Math.round(n * 10) / 10, st = Math.floor(x / 14); return `${st}st ${r1(x - st * 14)}lb`; };
 const CATS = ['Fruit and veg', 'Meat and fish', 'Dairy and eggs', 'Bakery', 'Frozen', 'Tins, pasta and rice', 'Sauces, herbs and oils', 'Breakfast and snacks', 'Other'];
 const SRC = { off: 'Pack label via Open Food Facts', cofid: 'UK food tables', mixed: 'Pack label, gaps from UK food tables', est: 'Estimate', user: 'Checked by you' };
 
 /* ---------- saved state ---------- */
-const KEY = 'mealplanner.v1';
-const starter = id => { const p = DATA.plans.find(p => p.id === id) || DATA.plans[0]; return { base: p.id, name: p.name, days: clone(p.days) }; };
-const fresh = () => ({ v: 1, plan: starter(DATA.plans[0].id), saved: [], meals: {}, ings: {}, edits: {}, pantry: {}, plenty: {}, ticks: {}, target: { lo: 1800, hi: 1900, p: 160, fib: 30 }, train: Array(7).fill(null), log: [] });
+const KEY = 'weeklymeals.v1', PLAN_OFF = [5, 6]; // starter weeks are written with Saturday and Sunday off
+const starter = id => { const p = DATA.plans.find(p => p.id === id) || DATA.plans[0]; return { base: p.id, name: p.name, days: P ? P.arrange(clone(p.days), PLAN_OFF, S.off, S.target.lo, S.target.hi, S.target.p) : clone(p.days) }; };
+let DB, P;
+const fresh = () => ({ v: 1, plan: starter(DATA.plans[0].id), saved: [], meals: {}, ings: {}, edits: {}, pantry: {}, plenty: {}, ticks: {}, target: { lo: 1400, hi: 1500, p: 90, fib: 25 }, off: [...PLAN_OFF], cardio: [], daysSet: false, log: [] });
 let S = fresh(), canSave = true;
 const adopt = o => {
   if (!o || o.v !== 1 || !Array.isArray(o.plan?.days) || o.plan.days.length !== 7) throw Error('Not a planner backup');
   S = Object.assign(fresh(), o);
   const num = v => Number(v) || 0, T = S.target;
-  S.target = { lo: num(T.lo) || 1800, hi: num(T.hi) || 1900, p: num(T.p), fib: num(T.fib) };
-  S.train = DAYS.map((_, i) => { const t = S.train?.[i]; return t && KIND[t.k] ? { k: t.k, t: /^\d\d:\d\d$/.test(t.t) ? t.t : '' } : null; });
+  S.target = { lo: num(T.lo) || 1400, hi: num(T.hi) || 1500, p: num(T.p), fib: num(T.fib) };
+  for (const k of ['off', 'cardio']) S[k] = DAYS.map((_, i) => i).filter(i => Array.isArray(S[k]) && S[k].includes(i));
   S.log = S.log.map(x => ({ date: String(x.date), lb: num(x.lb), kcal: num(x.kcal) }));
 };
 try { const t = localStorage.getItem(KEY); if (t) adopt(JSON.parse(t)); } catch (e) { console.warn('Saved plan could not be read', e); }
-let DB, P;
 function rebuild() {
   DB = { ings: { ...DATA.ings, ...S.ings }, meals: { ...DATA.meals, ...S.meals } };
   for (const k in S.edits) if (DB.ings[k]) { const o = DB.ings[k], e = S.edits[k]; DB.ings[k] = { ...o, ...e, packs: e.pack === o.pack && e.price === o.price ? o.packs : undefined }; }
@@ -66,7 +62,7 @@ const entries = () => S.plan.days.flatMap((d, di) => [['b', d.b], ['l', d.l], ['
 function batches() {
   const open = {}, map = new Map();
   for (const it of entries()) {
-    const m = P.meal(it.e.m); if (m.serves < 2) continue;
+    const m = P.meal(it.e.m); if (m.serves < 2 || m.type === 'sauce') continue;
     let b = open[m.id];
     if (!b || b.n + it.e.x > m.serves * (m.tags.includes('freezer') && m.type === 'dinner' ? 2 : 1) + .01 || (it.d - b.day > 2 && !m.tags.includes('freezer'))) b = open[m.id] = { day: it.d, n: 0, items: [] };
     b.n += it.e.x; b.items.push(it); map.set(it.e, b);
@@ -79,35 +75,38 @@ const mealNut = m => P.entry({ m: m.id, x: 1 });
 const have = () => { const h = { ...S.pantry }; for (const k in S.plenty) h[k] = 1e9; return h; };
 
 /* ---------- week ---------- */
+/** Snacks and sauces in the order they are eaten, each with its position in the day's list */
+const snacks = (d, ...when) => when.flatMap(w => d.s.map((e, n) => [e, n]).filter(([e]) => (WHEN[e.w] || e.w === 'sauce' ? e.w : 'eve') === w));
+const askDays = () => S.daysSet ? '' : `<section class="panel ask"><div><b>Which days are you off work?</b><p class="small">Days off get a lunch. Work days get something to take with you instead.</p></div><button class="btn main" data-act="mydays">Set my days</button></section>`;
 function week() {
-  const seg = `<div class="seg" role="group" aria-label="View"><button data-act="view" data-v="day" aria-pressed="${U.view === 'day'}">Day</button><button data-act="view" data-v="all" aria-pressed="${U.view === 'all'}">Whole week</button></div>`;
+  const seg = `<div class="seg" role="group" aria-label="View"><button data-act="view" data-v="day" aria-pressed="${U.view === 'day'}">Day</button><button data-act="view" data-v="all" aria-pressed="${U.view === 'all'}">Week</button></div>`;
   const B = batches();
-  if (U.view === 'all') return `<div class="row between"><h1>Your week</h1>${seg}</div><p class="soft mt" style="margin-top:8px">Tap a meal to see the recipe, change it or swap it.</p><div class="weekgrid" style="margin-top:16px">${S.plan.days.map((d, i) => {
-    const t = P.day(d), cell = (s, e, n) => e && P.meal(e.m) ? `<button data-act="entry" data-d="${i}" data-s="${s}" data-i="${n ?? ''}"><small>${s === 's' ? 'Snack' : typeOf(s) === 'dinner' ? 'Evening' : LABEL[typeOf(s)]}</small>${esc(P.meal(e.m).name)} ${s === 'd' ? badge(e, B) : ''}</button>` : `<button data-act="swap" data-d="${i}" data-s="${s}"><small>${LABEL[typeOf(s)]}</small>+ Choose</button>`;
-    return `<section class="wd"><button class="hd" data-act="day" data-d="${i}" data-v="day">${DAY3[i]}${trainText(i) ? `<small>${trainText(i)}</small>` : ''}<small class="num"><b>${r0(t.kcal)}</b> kcal, ${r0(t.p)}g protein</small></button>${cell('b', d.b)}${cell('l', d.l)}${cell('d', d.d)}${d.s.map((e, n) => cell('s', e, n)).join('')}</section>`;
+  if (U.view === 'all') return `<div class="row between"><h1>Your week</h1>${seg}</div><p class="soft mt" style="margin-top:8px">Tap a meal to see the recipe, change it or swap it.</p>${askDays()}<div class="weekgrid" style="margin-top:16px">${S.plan.days.map((d, i) => {
+    const t = P.day(d), cell = (s, e, n) => e && P.meal(e.m) ? `<button data-act="entry" data-d="${i}" data-s="${s}" data-i="${n ?? ''}"><small>${s === 's' ? LABEL[P.meal(e.m).type] : typeOf(s) === 'dinner' ? 'Evening' : LABEL[typeOf(s)]}</small>${esc(P.meal(e.m).name)} ${s === 'd' ? badge(e, B) : ''}</button>` : `<button data-act="swap" data-d="${i}" data-s="${s}"><small>${LABEL[typeOf(s)]}</small>+ Choose</button>`;
+    return `<section class="wd"><button class="hd" data-act="day" data-d="${i}" data-v="day">${DAY3[i]}<small>${dayText(i)}</small><small class="num"><b>${r0(t.kcal)}</b> kcal, ${r0(t.p)}g protein</small></button>${cell('b', d.b)}${d.l || isOff(i) ? cell('l', d.l) : ''}${snacks(d, 'pm', 'home').map(([e, n]) => cell('s', e, n)).join('')}${cell('d', d.d)}${snacks(d, 'sauce', 'eve').map(([e, n]) => cell('s', e, n)).join('')}</section>`;
   }).join('')}</div>`;
   const i = U.day, d = S.plan.days[i], t = P.day(d), T = S.target, scale = Math.max(T.hi * 1.25, t.kcal), left = T.lo - t.kcal, over = t.kcal - T.hi;
   const nut = (k, goal) => `<div><b class="num">${r0(t[k])}g</b><span>${NLAB[k]}${goal ? ` of ${goal}g` : ''}</span>${goal ? `<em><i style="width:${Math.min(100, t[k] / goal * 100)}%"></i></em>` : ''}</div>`;
   const slot = (s, e, n) => {
-    const name = LABEL[typeOf(s)];
+    const name = LABEL[s === 's' && e && P.meal(e.m) ? P.meal(e.m).type : typeOf(s)];
+    if (s === 'l' && !e && !isOff(i)) return `<div class="slot quiet"><span class="soft small">No lunch planned on work days</span><button class="btn quiet" data-act="swap" data-d="${i}" data-s="l">Add one</button></div>`;
     if (!e || !P.meal(e.m)) return `<div class="slot"><div><span class="soft small">${name}</span><br><b>Nothing planned</b></div><button class="btn" data-act="swap" data-d="${i}" data-s="${s}">Choose</button></div>`;
     return `<div class="slot"><button class="open" data-act="entry" data-d="${i}" data-s="${s}" data-i="${n ?? ''}"><span class="soft small">${name}${slotTime(i, s, e) ? ', ' + slotTime(i, s, e) : ''}</span><b>${esc(P.meal(e.m).name)}${e.x !== 1 ? ` × ${r1(e.x)}` : ''}</b>${badge(e, B)}${stats(P.entry(e), P.meal(e.m))}</button><button class="btn" data-act="swap" data-d="${i}" data-s="${s}" data-i="${n ?? ''}" aria-label="Swap ${esc(P.meal(e.m).name)}">Swap</button></div>`;
   };
-  const sn = d.s.map((e, n) => [e, n]), pre = sn.filter(([e]) => e.w === 'pre'), pm = sn.filter(([e]) => e.w === 'pm'), eve = sn.filter(([e]) => e.w !== 'pm' && e.w !== 'pre');
   const put = a => a.map(([e, n]) => slot('s', e, n)).join('');
   return `<div class="row between"><h1>${DAYS[i]}</h1>${seg}</div>
-  <div class="strip">${S.plan.days.map((x, n) => `<button data-act="day" data-d="${n}" aria-pressed="${n === i}" aria-label="${DAYS[n]}${trainText(n) ? ', ' + trainText(n) : ''}"><b>${DAY3[n]}</b><small class="num">${r0(P.day(x).kcal)}</small><i class="${train(n).k || ''}"></i></button>`).join('')}</div>
-  <div class="dayview"><section class="dash" aria-label="Nutrition for ${DAYS[i]}"><div class="row between"><span>${trainText(i) || 'Planned today'}</span><span class="soft small">target ${T.lo}–${T.hi}</span></div>
+  <div class="strip">${S.plan.days.map((x, n) => `<button data-act="day" data-d="${n}" aria-pressed="${n === i}" aria-label="${DAYS[n]}, ${dayText(n)}"><b>${DAY3[n]}</b><small class="num">${r0(P.day(x).kcal)}</small>${dots(n)}</button>`).join('')}</div>
+  ${askDays()}<div class="dayview"><section class="dash" aria-label="Nutrition for ${DAYS[i]}"><div class="row between"><span>${dayText(i)}</span><span class="soft small">target ${T.lo}–${T.hi}</span></div>
     <div class="big num" style="margin-top:8px">${r0(t.kcal)} <span style="font-size:18px;letter-spacing:0">kcal</span></div>
     <div class="meter"><i style="width:${t.kcal / scale * 100}%"></i><u style="left:${T.lo / scale * 100}%;width:${(T.hi - T.lo) / scale * 100}%"></u></div>
     <p class="small">${left > 0 ? `${r0(left)} kcal below your range` : over > 0 ? `${r0(over)} kcal above your range` : 'Within your range'}</p>
     <div class="four">${nut('p', T.p)}${nut('fib', T.fib)}${nut('c')}${nut('f')}</div></section>
-  <section>${put(pre)}${slot('b', d.b)}${slot('l', d.l)}${put(pm)}${slot('d', d.d)}${put(eve)}
-    <div class="row" style="margin-top:14px"><button class="btn" data-act="addsnack" data-d="${i}">Add a snack</button><button class="btn" data-act="copyday" data-d="${i}">Copy this day</button></div></section></div>`;
+  <section>${slot('b', d.b)}${slot('l', d.l)}${put(snacks(d, 'pm', 'home'))}${slot('d', d.d)}${put(snacks(d, 'sauce', 'eve'))}
+    <div class="row" style="margin-top:14px"><button class="btn" data-act="addsauce" data-d="${i}">Add a sauce</button><button class="btn" data-act="addsnack" data-d="${i}">Still hungry?</button><button class="btn" data-act="copyday" data-d="${i}">Copy this day</button></div></section></div>`;
 }
 
 /* ---------- meals ---------- */
-const TAGS = { quick: '15 min or less', batch: 'Batch cook', freezer: 'Freezes', veggie: 'Vegetarian', fish: 'Fish', airfryer: 'Air fryer', filling: 'Filling', run: 'Good for runs', lift: 'Before lifting', evening: 'After dinner', mine: 'My meals' };
+const TAGS = { nocook: 'No cooking', quick: '15 min or less', work: 'Take to work', evening: 'After dinner', filling: 'Filling', batch: 'Batch cook', freezer: 'Freezes', veggie: 'Vegetarian', fish: 'Fish', mine: 'My meals' };
 const hasTag = (m, t) => t === 'quick' ? mins(m) <= 15 : t === 'mine' ? !!S.meals[m.id] : m.tags.includes(t);
 const SORT = { name: ['A to Z'], kcal: ['Fewest calories', (a, b) => a.n.kcal - b.n.kcal], p: ['Most protein', (a, b) => b.n.p - a.n.p], fib: ['Most fibre', (a, b) => b.n.fib - a.n.fib], time: ['Quickest', (a, b) => mins(a.m) - mins(b.m)], cost: ['Cheapest', (a, b) => a.n.cost - b.n.cost] };
 const find = (m, q) => !q || (m.name + ' ' + m.cuisine + ' ' + m.ing.map(([k]) => P.ing(k)?.name).join(' ')).toLowerCase().includes(q.toLowerCase());
@@ -115,7 +114,7 @@ const options = (o, cur) => Object.entries(o).map(([k, v]) => `<option value="${
 function meals() {
   return `<div class="row between"><h1>${U.lib === 'meals' ? 'Meals' : 'Ingredients'}</h1><div class="seg" role="group"><button data-act="lib" data-v="meals" aria-pressed="${U.lib === 'meals'}">Meals</button><button data-act="lib" data-v="ings" aria-pressed="${U.lib === 'ings'}">Ingredients</button></div></div>
   ${U.lib === 'meals' ? `<div class="stackv" style="margin-top:16px"><input id="q" type="search" placeholder="Search meals or ingredients" aria-label="Search meals or ingredients" value="${esc(U.q)}">
-  <div class="chips">${['all', 'breakfast', 'lunch', 'dinner', 'snack'].map(t => `<button data-act="type" data-v="${t}" aria-pressed="${U.type === t}">${t === 'all' ? 'All' : LABEL[t] + 's'}</button>`).join('')}</div>
+  <div class="chips">${['all', 'breakfast', 'lunch', 'dinner', 'snack', 'sauce'].map(t => `<button data-act="type" data-v="${t}" aria-pressed="${U.type === t}">${t === 'all' ? 'All' : PLURAL[t]}</button>`).join('')}</div>
   <div class="row" style="flex-wrap:nowrap"><select id="tag" aria-label="Filter"><option value="">Any style</option>${options(TAGS, U.tag)}</select><select id="sort" aria-label="Sort">${options(SORT, U.sort)}</select></div></div>
   <div id="mlist" class="mlist" style="margin-top:8px">${mealList()}</div><div class="row mt"><button class="btn main" data-act="newmeal">Create a meal</button></div>`
   : `<p class="soft" style="margin-top:10px;max-width:65ch">Values are per 100g. The most used ingredients in your week come first, so check those against the pack before the rest. ${DATA.meta.priced ? `Prices were read on ${esc(DATA.meta.priced)}.` : ''}</p><input id="iq" type="search" style="margin-top:14px" placeholder="Search ingredients" aria-label="Search ingredients" value="${esc(U.iq)}"><div id="ilist" class="mlist">${ingList()}</div><div class="row mt"><button class="btn main" data-act="newing">Add an ingredient</button></div>`}`;
@@ -123,7 +122,7 @@ function meals() {
 function mealList() {
   let L = Object.values(DB.meals).filter(m => (U.type === 'all' || m.type === U.type) && (!U.tag || hasTag(m, U.tag)) && find(m, U.q)).map(m => ({ m, n: mealNut(m) }));
   L.sort(SORT[U.sort][1] || ((a, b) => a.m.name.localeCompare(b.m.name)));
-  return L.map(({ m, n }) => `<button class="item" data-act="recipe" data-m="${esc(m.id)}"><b>${esc(m.name)}</b><span class="soft small">${LABEL[m.type]}, ${esc(m.cuisine)}${S.meals[m.id] ? ', yours' : ''}</span>${stats(n, m)}</button>`).join('') || '<p class="soft" style="padding-block:20px">No meals match. Try clearing a filter.</p>';
+  return (U.type === 'sauce' ? '<p class="panel small" style="grid-column:1/-1;margin-block:10px">One tablespoon of ordinary mayonnaise is about 100 kcal. Every sauce here is 50 or less a serving, so measure it into a small dish and enjoy it.</p>' : '') + L.map(({ m, n }) => `<button class="item" data-act="recipe" data-m="${esc(m.id)}"><b>${esc(m.name)}</b><span class="soft small">${LABEL[m.type]}, ${esc(m.cuisine)}${S.meals[m.id] ? ', yours' : ''}</span>${stats(n, m)}</button>`).join('') || '<p class="soft" style="padding-block:20px">No meals match. Try clearing a filter.</p>';
 }
 function ingList() {
   const use = {}; for (const { e } of entries()) { const gs = P.grams(e); for (const k in gs) use[k] = (use[k] || 0) + P.nutOf(k, gs[k]).kcal; }
@@ -163,24 +162,24 @@ function progress() {
   const W = P.week(S.plan.days), T = S.target, ks = S.plan.days.map(d => P.day(d)), max = Math.max(T.hi * 1.15, ...ks.map(k => k.kcal)) * 1.08;
   const tile = (k, s) => `<div><b class="num">${r0(W.avg[k])}${k === 'kcal' ? '' : 'g'}</b><span>${NLAB[k]}, ${s}</span></div>`;
   const B = burn(S.log), L = [...S.log].sort((a, b) => b.date.localeCompare(a.date));
-  return `<h1>Progress</h1><section class="mt"><h2>Average day this week</h2><div class="tiles">${tile('kcal', `range ${T.lo}–${T.hi}`)}${tile('p', `goal ${T.p}g`)}${tile('c', 'fuel for training')}${tile('f', `${r0(W.avg.kcal ? W.avg.f * 900 / W.avg.kcal : 0)}% of calories`)}${tile('fib', `goal ${T.fib}g`)}</div>
+  return `<h1>Progress</h1><section class="mt"><h2>Average day this week</h2><div class="tiles">${tile('kcal', `range ${T.lo}–${T.hi}`)}${tile('p', `goal ${T.p}g`)}${tile('c', 'for energy')}${tile('f', `${r0(W.avg.kcal ? W.avg.f * 900 / W.avg.kcal : 0)}% of calories`)}${tile('fib', `goal ${T.fib}g`)}</div>
   <div class="bars" role="img" aria-label="Planned calories by day: ${ks.map((k, i) => DAY3[i] + ' ' + r0(k.kcal)).join(', ')}"><div class="band" style="bottom:calc(24px + (100% - 24px) * ${T.lo / max});height:calc((100% - 24px) * ${(T.hi - T.lo) / max})"></div>${ks.map((k, i) => `<div class="c" title="${DAYS[i]}: ${r0(k.kcal)} kcal, ${r0(k.p)}g protein, ${r0(k.c)}g carbs, ${r0(k.f)}g fat, ${r0(k.fib)}g fibre"><span style="height:${k.kcal / max * 100}%"><b class="num">${k.kcal ? r0(k.kcal) : ''}</b></span><small>${DAY3[i]}</small></div>`).join('')}</div><p class="small soft" style="margin-top:8px">Planned calories. The yellow band is your target range.</p>
   <table style="margin-top:14px"><thead><tr><th>Day</th><th>kcal</th><th>Protein</th><th>Carbs</th><th>Fat</th><th>Fibre</th></tr></thead><tbody>${ks.map((k, i) => `<tr><td>${DAY3[i]}</td>${NUTS.map(n => `<td>${r0(k[n])}</td>`).join('')}</tr>`).join('')}</tbody></table></section>
-  <div class="two"><section class="mt"><h2>Weight log</h2><p class="soft small" style="margin:6px 0 12px">Weigh in most mornings and correct the calories to what you really ate. Two weeks gives a first estimate of your burn.</p>
-  <form id="logform" class="stackv"><div class="row" style="flex-wrap:nowrap;align-items:end"><label class="f" style="flex:1.3">Date<input id="ld" type="date" value="${today()}" max="${today()}" required></label><label class="f" style="flex:1">Weight, lb<input id="lw" inputmode="decimal" type="number" step="0.1" min="80" max="600" placeholder="0.0"></label></div><label class="f">Calories eaten that day<input id="lk" inputmode="numeric" type="number" min="0" max="9000" placeholder="Leave blank if you are not sure"></label><button class="btn main">Save entry</button></form>
+  <div class="two"><section class="mt"><h2>Weight log</h2><p class="soft small" style="margin:6px 0 12px">Two or three mornings a week is plenty. Weight goes up and down day to day, so look at the trend over a few weeks. About 1lb a week is a good, steady pace.</p>
+  <form id="logform" class="stackv"><label class="f">Date<input id="ld" type="date" value="${today()}" max="${today()}" required></label><div class="row" style="flex-wrap:nowrap"><label class="f" style="flex:1">Stone<input id="lst" inputmode="numeric" type="number" step="1" min="5" max="40"></label><label class="f" style="flex:1">Pounds<input id="lw" inputmode="decimal" type="number" step="0.1" min="0" max="13.9"></label></div><label class="f">Calories eaten that day<input id="lk" inputmode="numeric" type="number" min="0" max="9000" placeholder="Leave blank if you are not sure"></label><button type="button" class="btn" data-act="planned">I ate what was planned</button><button class="btn main">Save entry</button></form>
   <div id="wchart" style="margin-top:16px"></div>
-  <div class="panel" style="margin-top:14px"><h3>What you burn</h3>${B.ready ? `<p style="margin-top:6px">About <b>${r0(B.burn / 10) * 10} kcal a day</b>, from ${B.weighs} weigh-ins over ${B.span} days. You averaged ${r0(B.intake)} kcal and your weight moved ${sgn(B.perWeek, r1)}lb a week.</p><p class="small soft" style="margin-top:6px">${B.span < 28 ? 'This is an early estimate. Water weight can shift it by several hundred kcal; four weeks is much steadier.' : 'It is only as accurate as the calories you log.'}</p>` : `<p style="margin-top:6px">Not enough data yet. It needs 6 weigh-ins across at least 14 days, and 10 days of calories.</p><p class="small soft num" style="margin-top:6px">So far: ${B.weighs} weigh-ins, ${B.span} days, ${B.eaten} days of calories.</p>`}</div>
-  ${L.length ? `<table style="margin-top:12px"><thead><tr><th>Date</th><th>lb</th><th>kcal eaten</th><th></th></tr></thead><tbody>${L.slice(0, 14).map(x => `<tr><td>${nice(x.date)}</td><td>${x.lb || ''}</td><td>${x.kcal || ''}</td><td><button class="btn quiet" data-act="dellog" data-v="${esc(x.date)}">Delete</button></td></tr>`).join('')}</tbody></table>` : ''}</section>
+  <div class="panel" style="margin-top:14px"><h3>What you burn</h3>${B.ready ? `<p style="margin-top:6px">About <b>${r0(B.burn / 10) * 10} kcal a day</b>, from ${B.weighs} weigh-ins over ${B.span} days. You averaged ${r0(B.intake)} kcal and your weight moved ${sgn(B.perWeek, r1)}lb a week.</p>${B.perWeek < -2 ? '<p class="warn small" style="margin-top:6px">That is faster than 2lb a week. Raise your calorie range by 100 to 200.</p>' : ''}<p class="small soft" style="margin-top:6px">${B.span < 28 ? 'This is an early estimate. Water weight can shift it by several hundred kcal; four weeks is much steadier.' : 'It is only as accurate as the calories you log.'}</p>` : `<p style="margin-top:6px">Not enough data yet. It needs 6 weigh-ins across at least 14 days, and 10 days of calories.</p><p class="small soft num" style="margin-top:6px">So far: ${B.weighs} weigh-ins, ${B.span} days, ${B.eaten} days of calories.</p>`}</div>
+  ${L.length ? `<table style="margin-top:12px"><thead><tr><th>Date</th><th>Weight</th><th>kcal eaten</th><th></th></tr></thead><tbody>${L.slice(0, 14).map(x => `<tr><td>${nice(x.date)}</td><td>${x.lb ? stlb(x.lb) : ''}</td><td>${x.kcal || ''}</td><td><button class="btn quiet" data-act="dellog" data-v="${esc(x.date)}">Delete</button></td></tr>`).join('')}</tbody></table>` : ''}</section>
   <section class="mt"><h2>Targets</h2><form id="target" class="stackv" style="margin-top:12px"><div class="row" style="flex-wrap:nowrap"><label class="f">Calories from<input id="tlo" type="number" min="1200" max="6000" value="${T.lo}" required></label><label class="f">to<input id="thi" type="number" min="1200" max="6000" value="${T.hi}" required></label></div><div class="row" style="flex-wrap:nowrap"><label class="f">Protein, g<input id="tp" type="number" min="0" max="400" value="${T.p}" required></label><label class="f">Fibre, g<input id="tf" type="number" min="0" max="100" value="${T.fib}" required></label></div><button class="btn">Save targets</button></form>
-  <h2 class="mt">Training</h2><p class="soft small" style="margin:6px 0 12px">Stored only on this device. It labels each day and says which meals go before or after training.</p><form id="trainform" class="stackv">${DAYS.map((d, i) => `<div class="row" style="flex-wrap:nowrap"><span style="flex:0 0 44px;font-weight:600">${DAY3[i]}</span><select id="tk${i}" aria-label="${d} training">${options(KIND, train(i).k || 'rest')}</select><input id="tt${i}" type="time" aria-label="${d} start time" value="${esc(train(i).t || '')}"></div>`).join('')}<button class="btn">Save training</button></form>
+  <h2 class="mt">Your days</h2><p style="margin:6px 0 12px">Off work: <b>${S.off.map(i => DAYS[i]).join(', ') || 'none'}</b>. Cardio: <b>${S.cardio.map(i => DAYS[i]).join(', ') || 'none set'}</b>.</p><button class="btn" data-act="mydays">Change my days</button>
   <h2 class="mt">Backup</h2><p class="soft small" style="margin:6px 0 12px">Everything is stored only in this browser, on this device. Export a file now and then, or to move to another device.</p><div class="row"><button class="btn" data-act="export">Export</button><button class="btn" data-act="import">Import</button><input id="file" type="file" accept="application/json,.json" hidden></div></section></div>`;
 }
 function weightChart() {
   const el = $('#wchart'); if (!el) return;
   const R = S.log.filter(x => x.lb).sort((a, b) => a.date.localeCompare(b.date)); if (R.length < 2) return;
-  const w = el.clientWidth, h = 180, t = R.map(x => Date.parse(x.date) / 864e5), lo = Math.floor(Math.min(...R.map(x => x.lb)) - 1), hi = Math.ceil(Math.max(...R.map(x => x.lb)) + 1);
-  const X = i => 36 + (t[i] - t[0]) / (t.at(-1) - t[0] || 1) * (w - 52), Y = v => 14 + (hi - v) / (hi - lo) * (h - 44);
-  el.innerHTML = `<svg width="${w}" height="${h}" role="img" aria-label="Weight from ${R[0].lb}lb to ${R.at(-1).lb}lb">${[lo, (lo + hi) / 2, hi].map(v => `<line x1="36" x2="${w - 10}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="0" y="${Y(v) + 4}">${r1(v)}</text>`).join('')}<path d="M${R.map((x, i) => X(i) + ' ' + Y(x.lb)).join('L')}" fill="none" stroke="var(--bar)" stroke-width="2"/>${R.map((x, i) => `<circle cx="${X(i)}" cy="${Y(x.lb)}" r="4" fill="var(--bar)" stroke="var(--bg)" stroke-width="2"/><circle cx="${X(i)}" cy="${Y(x.lb)}" r="14" fill="transparent"><title>${nice(x.date)}: ${x.lb}lb</title></circle>`).join('')}<text x="36" y="${h - 4}">${nice(R[0].date)}</text><text x="${w - 10}" y="${h - 4}" text-anchor="end">${nice(R.at(-1).date)}</text></svg>`;
+  const w = el.clientWidth, h = 180, t = R.map(x => Date.parse(x.date) / 864e5), ax = 78, lo = Math.floor(Math.min(...R.map(x => x.lb)) - 1), hi = Math.ceil(Math.max(...R.map(x => x.lb)) + 1);
+  const X = i => ax + (t[i] - t[0]) / (t.at(-1) - t[0] || 1) * (w - ax - 16), Y = v => 14 + (hi - v) / (hi - lo) * (h - 44);
+  el.innerHTML = `<svg width="${w}" height="${h}" role="img" aria-label="Weight from ${stlb(R[0].lb)} to ${stlb(R.at(-1).lb)}">${[lo, (lo + hi) / 2, hi].map(v => `<line x1="${ax}" x2="${w - 10}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="0" y="${Y(v) + 4}">${stlb(v)}</text>`).join('')}<path d="M${R.map((x, i) => X(i) + ' ' + Y(x.lb)).join('L')}" fill="none" stroke="var(--bar)" stroke-width="2"/>${R.map((x, i) => `<circle cx="${X(i)}" cy="${Y(x.lb)}" r="4" fill="var(--bar)" stroke="var(--bg)" stroke-width="2"/><circle cx="${X(i)}" cy="${Y(x.lb)}" r="14" fill="transparent"><title>${nice(x.date)}: ${stlb(x.lb)}</title></circle>`).join('')}<text x="${ax}" y="${h - 4}">${nice(R[0].date)}</text><text x="${w - 10}" y="${h - 4}" text-anchor="end">${nice(R.at(-1).date)}</text></svg>`;
 }
 
 /* ---------- sheets ---------- */
@@ -221,18 +220,18 @@ function openEntry(d, s, i) {
     <p class="small">With this, ${DAYS[d]} comes to <b class="num">${r0(total.kcal)} kcal</b> and <b class="num">${r0(total.p)}g protein</b>.</p>
     ${b && b.items.length > 1 ? `<div class="seg" style="justify-self:start"><button data-act="amt" data-v="" aria-pressed="${!X.all}">This portion</button><button data-act="amt" data-v="1" aria-pressed="${X.all}">Cooking amounts, ${r1(b.items.reduce((a, it) => a + (it.e === ref(d, s, i) ? X.e.x : it.e.x), 0))} portions</button></div>` : ''}
     ${X.all ? breakdown(whole) : breakdown(gs, true) + `<button class="btn" data-act="pick" style="justify-self:start">Add an ingredient</button>`}
-    ${s === 's' ? `<label class="f">When<select id="when">${options({ pre: 'Before training', pm: 'Afternoon', eve: 'After dinner' }, X.e.w || 'eve')}</select></label>` : ''}
+    ${s === 's' && m.type !== 'sauce' ? `<label class="f">When<select id="when">${options(WHEN, X.e.w || 'eve')}</select></label>` : ''}
     ${method(m)}<div class="actions">${dirty ? '<button class="btn main" data-act="saveentry">Save changes</button>' : `<button class="btn main" data-act="swap" data-d="${d}" data-s="${s}" data-i="${i ?? ''}">Swap</button>`}<button class="btn" data-act="copymeal">Copy</button><button class="btn" data-act="remove">Remove</button></div>`;
-  }, `${DAYS[d]}, ${LABEL[typeOf(s)].toLowerCase()}`);
+  }, `${DAYS[d]}, ${LABEL[m.type].toLowerCase()}`);
 }
 const norm = e => ({ m: e.m, x: e.x, o: Object.keys(e.o || {}).length ? e.o : undefined, w: e.w });
 const setEntry = (d, s, i, e) => { const D = S.plan.days[d]; if (s === 's') { if (i === '' || i == null || i >= D.s.length) D.s.push(e); else D.s[i] = e; } else D[s] = e; };
 
 /* swap: list, then compare */
 const FIT = { fit: ['Best fit for the day'], shop: ['Cheapest for this shop', (a, b) => a.sh - b.sh], kcal: SORT.kcal, p: SORT.p, time: SORT.time, cost: SORT.cost, name: SORT.name };
-function openSwap(d, s, i, w) {
+function openSwap(d, s, i, w, sort = 'fit') {
   const cur = i === '' || i == null ? (s === 's' ? null : ref(d, s)) : ref(d, s, i);
-  X = { kind: 'swap', d, s, i, cur: cur && P.meal(cur.m) ? cur : null, w: w || cur?.w || 'eve', sort: 'fit', q: '', pick: null, also: true };
+  X = { kind: 'swap', d, s, i, cur: cur && P.meal(cur.m) ? cur : null, w: w || cur?.w || 'eve', type: cur && P.meal(cur.m) ? P.meal(cur.m).type : w === 'sauce' ? 'sauce' : typeOf(s), sort, q: '', pick: null, also: true };
   const day = clone(S.plan.days[d]); if (X.cur) { if (s === 's') day.s.splice(i, 1); else day[s] = null; }
   X.rest = P.day(day); X.base = P.shopping(S.plan.days, have()); swapList();
 }
@@ -242,13 +241,13 @@ const score = t => { const T = S.target; return Math.max(0, T.lo - t.kcal, t.kca
 const withRest = n => { const t = {}; for (const k of NUTS) t[k] = X.rest[k] + n[k]; return t; };
 function swapRows() {
   const c = X.cur && P.entry(X.cur);
-  let L = Object.values(DB.meals).filter(m => m.type === typeOf(X.s) && m.id !== X.cur?.m && find(m, X.q)).map(m => { const n = mealNut(m); return { m, n, sc: score(withRest(n)), sh: shopAfter(m.id).cost - X.base.cost }; });
+  let L = Object.values(DB.meals).filter(m => m.type === X.type && m.id !== X.cur?.m && find(m, X.q)).map(m => { const n = mealNut(m); return { m, n, sc: score(withRest(n)), sh: shopAfter(m.id).cost - X.base.cost }; });
   L.sort(X.sort === 'fit' ? (a, b) => a.sc - b.sc : FIT[X.sort][1] || ((a, b) => a.m.name.localeCompare(b.m.name)));
   return L.map(({ m, n, sh }) => `<button class="item" data-act="pickswap" data-m="${esc(m.id)}"><b>${esc(m.name)}</b><span class="stats num"><span><strong>${r0(n.kcal)}</strong> kcal${c ? ` (${sgn(n.kcal - c.kcal)})` : ''}</span><span><strong>${r0(n.p)}g</strong> protein${c ? ` (${sgn(n.p - c.p)})` : ''}</span><span>${mins(m)} min</span><span><strong>${shopText(sh)}</strong></span></span></button>`).join('') || '<p class="soft">No meals match.</p>';
 }
 function swapList() {
   const T = S.target, left = Math.max(0, T.hi - X.rest.kcal), pr = Math.max(0, T.p - X.rest.p), fi = Math.max(0, T.fib - X.rest.fib);
-  sheet(X.cur ? `Swap ${P.meal(X.cur.m).name}` : `Choose ${typeOf(X.s) === 'dinner' ? 'an evening meal' : 'a ' + typeOf(X.s)}`, () => `<div class="panel">The rest of ${DAYS[X.d]} leaves room for up to <b class="num">${r0(left)} kcal</b>, and needs <b class="num">${r0(pr)}g protein</b> and <b class="num">${r0(fi)}g fibre</b>.</div><div class="row" style="flex-wrap:nowrap"><input id="sq" type="search" placeholder="Search" aria-label="Search" value="${esc(X.q)}"><select id="ssort" aria-label="Sort">${options(FIT, X.sort)}</select></div><div id="srows">${swapRows()}</div>`, DAYS[X.d]);
+  sheet(X.cur ? `Swap ${P.meal(X.cur.m).name}` : `Choose ${X.type === 'dinner' ? 'an evening meal' : 'a ' + X.type}`, () => `<div class="panel">The rest of ${DAYS[X.d]} leaves room for up to <b class="num">${r0(left)} kcal</b>, and needs <b class="num">${r0(pr)}g protein</b> and <b class="num">${r0(fi)}g fibre</b>.</div><div class="row" style="flex-wrap:nowrap"><input id="sq" type="search" placeholder="Search" aria-label="Search" value="${esc(X.q)}"><select id="ssort" aria-label="Sort">${options(FIT, X.sort)}</select></div><div id="srows">${swapRows()}</div>`, DAYS[X.d]);
 }
 const others = () => X.cur ? entries().filter(x => x.e.m === X.cur.m && x.d !== X.d && x.s === X.s) : [];
 function swapCompare() {
@@ -265,11 +264,11 @@ function swapCompare() {
 /* choose days */
 function dayPicker(title, verb, act, off = -1) {
   X.days = new Set();
-  sheet(title, () => `<p>${verb}</p><div class="stackv">${DAYS.map((d, i) => `<label class="row" style="min-height:44px"><input type="checkbox" data-dayp="${i}" ${X.days.has(i) ? 'checked' : ''} ${i === off ? 'disabled' : ''}> <span>${d}${i === off ? ' (this day)' : ''} <span class="soft small num">${r0(P.day(S.plan.days[i]).kcal)} kcal now</span></span></label>`).join('')}</div>${X.asSnack ? `<label class="f">When<select id="pwhen">${options({ pre: 'Before training', pm: 'Afternoon', eve: 'After dinner' }, 'eve')}</select></label>` : ''}<div class="actions"><button class="btn main" data-act="${act}">Confirm</button></div>`);
+  sheet(title, () => `<p>${verb}</p><div class="stackv">${DAYS.map((d, i) => `<label class="row" style="min-height:44px"><input type="checkbox" data-dayp="${i}" ${X.days.has(i) ? 'checked' : ''} ${i === off ? 'disabled' : ''}> <span>${d}${i === off ? ' (this day)' : ''} <span class="soft small num">${r0(P.day(S.plan.days[i]).kcal)} kcal now</span></span></label>`).join('')}</div>${X.asSnack ? `<label class="f">When<select id="pwhen">${options(WHEN, 'eve')}</select></label>` : ''}<div class="actions"><button class="btn main" data-act="${act}">Confirm</button></div>`);
 }
 function plansSheet() {
   X = { kind: 'plans' };
-  const line = (p, id, own) => { const w = P.week(p.days), s = P.shopping(p.days, have()); return `<div class="slot"><div><b>${esc(p.name)}</b>${p.blurb ? `<p class="small">${esc(p.blurb)}</p>` : ''}<span class="stats num"><span><strong>${r0(w.avg.kcal)}</strong> kcal</span><span><strong>${r0(w.avg.p)}g</strong> protein</span><span>${r0(w.avg.fib)}g fibre</span><span>${gbp(s.cost)} shop</span></span></div><div><button class="btn" data-act="${own ? 'loadsaved' : 'loadplan'}" data-v="${id}">Use</button>${own ? `<br><button class="btn quiet" data-act="delsaved" data-v="${id}">Delete</button>` : ''}</div></div>`; };
+  const line = (p, id, own) => { if (!own) p = { ...starter(p.id), blurb: p.blurb }; const w = P.week(p.days), s = P.shopping(p.days, have()); return `<div class="slot"><div><b>${esc(p.name)}</b>${p.blurb ? `<p class="small">${esc(p.blurb)}</p>` : ''}<span class="stats num"><span><strong>${r0(w.avg.kcal)}</strong> kcal</span><span><strong>${r0(w.avg.p)}g</strong> protein</span><span>${r0(w.avg.fib)}g fibre</span><span>${gbp(s.cost)} shop</span></span></div><div><button class="btn" data-act="${own ? 'loadsaved' : 'loadplan'}" data-v="${id}">Use</button>${own ? `<br><button class="btn quiet" data-act="delsaved" data-v="${id}">Delete</button>` : ''}</div></div>`; };
   sheet('Choose a week', () => `<form id="saveas" class="panel stackv"><label class="f">Save the current week as<input id="pname" maxlength="40" value="${esc(S.plan.name)}" required></label><button class="btn main">Save a copy</button></form>${S.saved.length ? `<h3>Your saved weeks</h3>${S.saved.map((p, i) => line(p, i, true)).join('')}` : ''}<h3>Starter weeks</h3>${DATA.plans.map(p => line(p, p.id)).join('')}<div class="slot"><div><b>Blank week</b><p class="small soft">Build your own from nothing.</p></div><button class="btn" data-act="blank">Use</button></div>`);
 }
 
@@ -305,7 +304,9 @@ const A = {
   undo() { if (!undoState) return; S = undoState; undoState = null; rebuild(); save(); $('#toast').hidden = true; if ($('#sheet').open) close(); render(); },
   view: b => { U.view = b.v; render(); }, day: b => { U.day = +b.d; if (b.v) U.view = b.v; render(); },
   lib: b => { U.lib = b.v; render(); }, type: b => { U.type = b.v; render(); },
-  recipe: b => openRecipe(b.m), entry: b => openEntry(+b.d, b.s, b.i === '' ? null : +b.i), swap: b => openSwap(+b.d, b.s, b.i === '' || b.i == null ? null : +b.i), addsnack: b => openSwap(+b.d, 's', null, 'pm'),
+  recipe: b => openRecipe(b.m), entry: b => openEntry(+b.d, b.s, b.i === '' ? null : +b.i), swap: b => openSwap(+b.d, b.s, b.i === '' || b.i == null ? null : +b.i), addsnack: b => openSwap(+b.d, 's', null, 'eve', 'kcal'), addsauce: b => openSwap(+b.d, 's', null, 'sauce', 'kcal'),
+  mydays() { X = { kind: 'days' }; sheet('Your days', () => `<p>Tick your days off, and any days you do cardio. Changing your days off moves lunches and snacks to suit; dinners stay where they are.</p><form id="daysform" class="stackv"><table class="days"><thead><tr><th>Day</th><th>Off work</th><th>Cardio</th></tr></thead><tbody>${DAYS.map((d, i) => `<tr><td>${d}</td><td><input type="checkbox" id="doff${i}" aria-label="${d} off work" ${isOff(i) ? 'checked' : ''}></td><td><input type="checkbox" id="dcar${i}" aria-label="${d} cardio" ${cardio(i) ? 'checked' : ''}></td></tr>`).join('')}</tbody></table><button class="btn main">Save my days</button></form>`); },
+  planned() { const d = $('#ld').value; if (d) $('#lk').value = r0(P.day(S.plan.days[(new Date(d + 'T12:00:00').getDay() + 6) % 7]).kcal); },
   amt: b => { X.all = !!b.v; sheetFn(); },
   step: b => { X.e.x = Math.max(.5, Math.min(6, X.e.x + +b.v)); sheetFn(); },
   saveentry() { const e = norm(X.e), { d, s, i } = X; close(); change('Portion updated', () => setEntry(d, s, i, e)); },
@@ -319,10 +320,10 @@ const A = {
   docopy() { const { e, s, days } = X; if (!days.size) return toast('Choose at least one day'); close(); change(`Copied to ${days.size} day${days.size > 1 ? 's' : ''}`, () => { for (const d of days) setEntry(d, s, null, clone(e)); }); },
   copyday: b => { X = { kind: 'copyday', d: +b.d }; dayPicker(`Copy ${DAYS[+b.d]}`, 'Replace every meal and snack on:', 'docopyday', +b.d); },
   docopyday() { const { d, days } = X; if (!days.size) return toast('Choose at least one day'); close(); change('Day copied', () => { for (const x of days) S.plan.days[x] = clone(S.plan.days[d]); }); },
-  addplan() { const m = P.meal(X.id), s = { breakfast: 'b', lunch: 'l', dinner: 'd', snack: 's' }[m.type]; X = { kind: 'copy', e: { m: m.id, x: 1 }, s, asSnack: s === 's' }; dayPicker(`Add ${m.name}`, s === 's' ? 'Add this snack to:' : `Set as ${m.type === 'dinner' ? 'the evening meal' : m.type} on:`, 'doadd'); },
+  addplan() { const m = P.meal(X.id), s = { breakfast: 'b', lunch: 'l', dinner: 'd' }[m.type] || 's'; X = { kind: 'copy', e: m.type === 'sauce' ? { m: m.id, x: 1, w: 'sauce' } : { m: m.id, x: 1 }, s, asSnack: m.type === 'snack' }; dayPicker(`Add ${m.name}`, s === 's' ? `Add this ${m.type} to:` : `Set as ${m.type === 'dinner' ? 'the evening meal' : m.type} on:`, 'doadd'); },
   doadd() { if (X.asSnack) X.e.w = $('#pwhen').value; A.docopy(); },
   loadplan: b => { close(); change('Plan loaded', () => { S.plan = starter(b.v); S.ticks = {}; }); go('week'); },
-  loadsaved: b => { const p = S.saved[+b.v]; close(); change('Plan loaded', () => { S.plan = clone(p); S.ticks = {}; }); go('week'); },
+  loadsaved: b => { const p = S.saved[+b.v]; close(); change('Plan loaded', () => { S.plan = clone(p); S.plan.days = P.arrange(S.plan.days, p.off || S.off, S.off, S.target.lo, S.target.hi, S.target.p); delete S.plan.off; S.ticks = {}; }); go('week'); },
   delsaved: b => { close(); change('Saved week deleted', () => S.saved.splice(+b.v, 1)); },
   blank() { close(); change('Blank week ready', () => { S.plan = { base: null, name: 'My week', days: DAYS.map(() => ({ b: null, l: null, d: null, s: [] })) }; S.ticks = {}; }); go('week'); },
   pick() { if (X.kind === 'build') readBuilder(); picker(X.kind); },
@@ -364,10 +365,10 @@ document.addEventListener('change', e => {
 document.addEventListener('submit', e => {
   e.preventDefault(); const v = id => $('#' + id)?.value ?? '', n = id => parseFloat(v(id)) || 0;
   switch (e.target.id) {
-    case 'logform': { const lb = n('lw'), kcal = n('lk'), date = v('ld'); if (!lb && !kcal) return toast('Enter a weight, calories, or both'); change('Entry saved', () => { const old = S.log.find(x => x.date === date) || {}; S.log = S.log.filter(x => x.date !== date); S.log.push({ date, lb: lb || old.lb || 0, kcal: kcal || old.kcal || 0 }); }); break; }
+    case 'logform': { const lb = n('lst') ? n('lst') * 14 + n('lw') : 0, kcal = n('lk'), date = v('ld'); if (!lb && !kcal) return toast('Enter a weight, calories, or both'); change('Entry saved', () => { const old = S.log.find(x => x.date === date) || {}; S.log = S.log.filter(x => x.date !== date); S.log.push({ date, lb: lb || old.lb || 0, kcal: kcal || old.kcal || 0 }); }); break; }
     case 'target': { const lo = n('tlo'), hi = n('thi'); if (hi < lo) return toast('The top of the range must be above the bottom'); change('Targets saved', () => S.target = { lo, hi, p: n('tp'), fib: n('tf') }); break; }
-    case 'trainform': change('Training saved', () => S.train = DAYS.map((_, i) => ({ k: v('tk' + i), t: v('tk' + i) === 'rest' ? '' : v('tt' + i) }))); break;
-    case 'saveas': { const name = v('pname').trim(); if (!name) return; close(); change(`Saved as ${name}`, () => { S.plan.name = name; S.plan.base = null; const p = clone(S.plan), i = S.saved.findIndex(x => x.name === name); if (i < 0) S.saved.push(p); else S.saved[i] = p; }); break; }
+    case 'daysform': { const pick = p => DAYS.map((_, i) => i).filter(i => $('#' + p + i).checked), off = pick('doff'), car = pick('dcar'); close(); change('Your days are saved', () => { S.plan.days = P.arrange(S.plan.days, S.off, off, S.target.lo, S.target.hi, S.target.p); S.off = off; S.cardio = car; S.daysSet = true; }); break; }
+    case 'saveas': { const name = v('pname').trim(); if (!name) return; close(); change(`Saved as ${name}`, () => { S.plan.name = name; S.plan.base = null; const p = { ...clone(S.plan), off: [...S.off] }, i = S.saved.findIndex(x => x.name === name); if (i < 0) S.saved.push(p); else S.saved[i] = p; }); break; }
     case 'stockform': { const k = X.k, gr = n('sg'), pl = $('#sp').checked; close(); change('Stock updated', () => { if (gr) S.pantry[k] = gr; else delete S.pantry[k]; if (pl) S.plenty[k] = true; else delete S.plenty[k]; }); break; }
     case 'ingform': {
       const k = X.k, val = { kcal: n('ikcal'), p: n('ip'), c: n('ic'), f: n('if'), fib: n('ifib'), pack: n('ipack'), price: n('iprice'), src: 'user', miss: [], note: `saved ${nice(today())}` };
